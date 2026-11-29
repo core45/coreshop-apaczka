@@ -127,18 +127,21 @@ function shipmentsTestOrder(string $handler = 'apaczka_21', array $attributes = 
 
 function shipmentsTestItem(Order $order, string $lineKey, int $weightGrams, int $depthMm, int $widthMm, int $heightMm, int $quantity = 1): void
 {
-    $product = new Product;
-    $product->forceFill(['name' => 'Product', 'unit_weight_g' => $weightGrams, 'depth_mm' => $depthMm, 'width_mm' => $widthMm, 'height_mm' => $heightMm])->save();
+    $product = Product::factory()->create(['unit_weight_g' => $weightGrams, 'depth_mm' => $depthMm, 'width_mm' => $widthMm, 'height_mm' => $heightMm]);
 
-    (new OrderItem)->forceFill([
+    // As the host's OrderCreator writes it.
+    OrderItem::query()->forceCreate([
         'order_id' => $order->id,
-        'itemable_type' => $product->getMorphClass(),
+        'itemable_type' => Product::class,
         'itemable_id' => $product->id,
         'item_name' => 'Product',
+        'is_reward' => false,
+        'is_virtual' => false,
+        'currency' => 'PLN',
         'quantity' => $quantity,
         'unit_price' => 1000,
         'shipment_line_key' => $lineKey,
-    ])->save();
+    ]);
 }
 
 /**

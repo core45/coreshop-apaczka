@@ -350,14 +350,16 @@ final readonly class ApaczkaShipments
 
         $items = $request->order->allItems()->get()
             ->filter(static fn (OrderItem $item): bool => ($item->getAttributes()['shipment_line_key'] ?? null) === $request->line->key && !$item->is_virtual);
-        $productClass = (new Product)->getMorphClass();
+        // The host's OrderCreator stores the class name; a morph map alias is accepted too.
+        $productTypes = array_unique([Product::class, (new Product)->getMorphClass()]);
+        $isProduct = static fn (OrderItem $item): bool => in_array($item->getAttribute('itemable_type'), $productTypes, true);
         $products = Product::query()
-            ->whereKey($items->filter(static fn (OrderItem $item): bool => $item->getAttribute('itemable_type') === $productClass)->pluck('itemable_id')->all())
+            ->whereKey($items->filter($isProduct)->pluck('itemable_id')->all())
             ->get()
             ->keyBy('id');
 
         foreach ($items as $item) {
-            $product = $item->getAttribute('itemable_type') === $productClass ? $products->get($item->getAttribute('itemable_id')) : null;
+            $product = $isProduct($item) ? $products->get($item->getAttribute('itemable_id')) : null;
             $parcel = $product instanceof Product ? self::productParcel($product) : $unknown;
 
             if (!$request->line->isBulk()) {
