@@ -20,11 +20,18 @@ final class PlnToMainCurrency
     private const string PLN = 'PLN';
 
     /**
-     * @return int|null minor units of the main currency; null when PLN has no row or no rate above 0
+     * @return int|null minor units of the main currency; null when PLN has no row or no rate above 0,
+     *                  or when no currency is main and the fallback is not PLN (rates are relative to the main row)
      */
     public function convert(int $grosze): ?int
     {
-        if ($this->mainCurrencyCode() === self::PLN) {
+        $main = $this->mainCurrency();
+
+        if (!$main instanceof Currency) {
+            return $this->mainCurrencyCode() === self::PLN ? $grosze : null;
+        }
+
+        if (strtoupper($main->code) === self::PLN) {
             return $grosze;
         }
 
@@ -39,8 +46,13 @@ final class PlnToMainCurrency
 
     public function mainCurrencyCode(): string
     {
-        $code = Currency::query()->where('main_currency', true)->value('code');
+        $code = $this->mainCurrency()?->code;
 
         return strtoupper(is_string($code) && $code !== '' ? $code : (string) config('money.defaultCurrency', 'EUR'));
+    }
+
+    private function mainCurrency(): ?Currency
+    {
+        return Currency::query()->where('main_currency', true)->first();
     }
 }

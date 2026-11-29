@@ -192,6 +192,33 @@ it('bounds the total quote time when Apaczka hangs', function (): void {
         ->and(Cache::has(ApaczkaPriceQuoter::BREAKER_KEY))->toBeFalse();
 });
 
+it('honours a breaker timestamp the cache store returns as a string', function (): void {
+    // Redis stores numeric values unserialized and returns them as strings.
+    Cache::put(ApaczkaPriceQuoter::BREAKER_KEY, (string) now()->addSeconds(60)->getTimestamp(), 60);
+    $handler = quoteTestHandler();
+    $row = quoteTestRow($handler);
+    Http::fake([ApaczkaTesting::url('order_valuation/') => quoteTestPrice('21', 1230)]);
+
+    expect($handler->quoteShipping(quoteTestRequest($row)))->toBeNull();
+    Http::assertNothingSent();
+});
+
+it('prices in money.defaultCurrency only when it is PLN while no currency is main', function (): void {
+    Currency::query()->where('code', 'PLN')->update(['main_currency' => false, 'exchange_rate' => 1.0]);
+    $handler = quoteTestHandler();
+    $row = quoteTestRow($handler);
+    Http::fake([ApaczkaTesting::url('order_valuation/') => quoteTestPrice('21', 1230)]);
+
+    config(['money.defaultCurrency' => 'EUR']);
+    $inEuro = $handler->quoteShipping(quoteTestRequest($row));
+    config(['money.defaultCurrency' => 'PLN']);
+    $inPln = $handler->quoteShipping(quoteTestRequest($row));
+
+    expect($inEuro)->toBeNull()
+        ->and($inPln?->grossAmount)->toBe(1230)
+        ->and($inPln?->currency)->toBe('PLN');
+});
+
 it('opens the breaker after one timeout', function (): void {
     $calls = 0;
     Http::fake(function () use (&$calls) {

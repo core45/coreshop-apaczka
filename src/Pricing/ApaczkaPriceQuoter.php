@@ -108,7 +108,8 @@ final class ApaczkaPriceQuoter
     {
         $until = Cache::get(self::BREAKER_KEY);
 
-        return is_int($until) && $until > now()->getTimestamp();
+        // Redis returns numeric values as strings.
+        return is_numeric($until) && (int) $until > now()->getTimestamp();
     }
 
     private function openBreaker(): void
