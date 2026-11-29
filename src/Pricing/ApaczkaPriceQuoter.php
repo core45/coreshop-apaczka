@@ -25,6 +25,9 @@ use Throwable;
  *   waiting on Apaczka. The container binds this class scoped, so the budget resets with each
  *   request or job.
  *
+ * - a request with more than quote.max_parcels parcels is never sent: a very large cart cannot
+ *   become a costly or slow valuation, and it is no Apaczka failure, so the breaker stays shut.
+ *
  * Self-test requests (the doctor) skip both and never open the breaker. Null always means "use
  * the zone rate": quote() never throws, so a bad request or a cache outage cannot break the
  * checkout render. Each fallback logs one info line with a reason, never Apaczka's message.
@@ -55,6 +58,12 @@ final class ApaczkaPriceQuoter
 
     private function quoteOrFallBack(ApaczkaServiceData $service, ShippingPriceRequest $request): ?ShippingPriceQuote
     {
+        if (count($request->parcels) > max(1, (int) config('apaczka.quote.max_parcels', 20))) {
+            self::logFallback($service, 'too_many_parcels', ['parcels' => count($request->parcels)]);
+
+            return null;
+        }
+
         $timeout = $request->selfTest ? $this->quoteTimeout() : $this->budgetedTimeout();
 
         if ($timeout === null) {

@@ -6,10 +6,12 @@ namespace Core45\Apaczka\Filament\Pages;
 
 use App\Models\SystemSetting;
 use BackedEnum;
+use Closure;
 use Core45\Apaczka\Enums\LabelFormat;
 use Core45\Apaczka\Enums\PickupType;
 use Core45\Apaczka\Models\ApaczkaService;
 use Core45\Apaczka\Settings\ApaczkaSettings;
+use Core45\Apaczka\Support\BankAccount;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -164,7 +166,12 @@ final class ApaczkaSettingsPage extends Page implements HasForms
                             ->label(__('apaczka::settings.fields.cod_bankaccount'))
                             ->hint(fn (): string => $this->sourceHint('cod_bankaccount'))
                             ->helperText(__('apaczka::settings.help.cod_bankaccount'))
-                            ->maxLength(40),
+                            ->maxLength(40)
+                            ->rule(static fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
+                                if (is_string($value) && trim($value) !== '' && BankAccount::normalize($value) === null) {
+                                    $fail(__('apaczka::settings.validation.cod_bankaccount'));
+                                }
+                            }),
                         ...$this->codMaxFields(),
                     ]),
             ])

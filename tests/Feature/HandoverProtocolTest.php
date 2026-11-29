@@ -40,13 +40,21 @@ function handoverTestShipment(array $attributes = []): Shipment
 function handoverTestUnknownOutcome(bool $answerLost = true): Shipment
 {
     $shipment = handoverTestShipment(['external_id' => null]);
-    SendRecovery::claimAttempt($shipment);
+    $attempt = SendRecovery::claimAttempt($shipment);
 
     if ($answerLost) {
-        SendRecovery::markOutcomeUnknown($shipment);
+        SendRecovery::markOutcomeUnknown($shipment, $attempt);
     }
 
     return $shipment;
+}
+
+/**
+ * The token of the row's open send attempt.
+ */
+function handoverTestAttempt(Shipment $shipment): string
+{
+    return (string) $shipment->meta[SendRecovery::META][SendRecovery::ATTEMPT];
 }
 
 /**
@@ -143,7 +151,7 @@ it('adopts or confirms not sent from the row actions, authorized per shipment', 
     $notSent = handoverTestUnknownOutcome();
     $interrupted = handoverTestUnknownOutcome(answerLost: false);
     $recorded = handoverTestUnknownOutcome();
-    SendRecovery::recordSent($recorded, '9010', 'WB9010');
+    SendRecovery::recordSent($recorded, handoverTestAttempt($recorded), '9010', 'WB9010');
     $sent = handoverTestShipment(['external_id' => '9020']);
     Http::fake([ApaczkaTesting::url('order/9002/') => Http::response(['status' => 200, 'message' => '', 'response' => ['order' => [
         'id' => 9002, 'comment' => $adoptable->reference, 'waybill_number' => 'WB9002', 'status' => 'NEW',
@@ -208,7 +216,7 @@ it('shows a refused adoption as a notification and keeps the row waiting', funct
 
 it('shows the operator message when the recorded order cannot be adopted now', function (): void {
     $shipment = handoverTestUnknownOutcome();
-    SendRecovery::recordSent($shipment, '9010', 'WB9010');
+    SendRecovery::recordSent($shipment, handoverTestAttempt($shipment), '9010', 'WB9010');
     Http::fake([ApaczkaTesting::url('order/9010/') => static fn () => throw new RuntimeException('Unexpected client failure')]);
     $this->travel(ShipmentService::STUCK_AFTER_MINUTES + 1)->minutes();
     $this->actingAs(ShipmentTesting::staff());

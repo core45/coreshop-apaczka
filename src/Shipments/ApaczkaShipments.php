@@ -7,6 +7,7 @@ namespace Core45\Apaczka\Shipments;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
+use App\Models\Shipping;
 use Carbon\CarbonImmutable;
 use Core45\Apaczka\Api\ApaczkaClient;
 use Core45\Apaczka\Api\ApaczkaException;
@@ -100,6 +101,7 @@ final readonly class ApaczkaShipments
      *
      * @throws ShipmentOperationFailed when the data is incomplete or Apaczka refuses (nothing was created)
      * @throws ApaczkaSendOutcomeUnknown when Apaczka may have created the order
+     * @throws ApaczkaSendSuperseded when another attempt owns the row by now (nothing is written)
      */
     public function createShipment(ApaczkaServiceData $service, ShipmentRequest $request): ShipmentResult
     {
@@ -110,41 +112,49 @@ final readonly class ApaczkaShipments
             return $known;
         }
 
+        // An earlier attempt of this row is unresolved (its flag, if any, was set by that attempt).
         if (SendRecovery::attemptedAt($shipment) !== null) {
-            SendRecovery::markOutcomeUnknown($shipment);
-
             throw ApaczkaSendOutcomeUnknown::forShipment($shipment);
         }
 
         $order = $this->prepare($service, $request);
 
-        SendRecovery::claimAttempt($shipment);
+        $attempt = SendRecovery::claimAttempt($shipment);
 
         try {
             $response = $this->client->orderSend($order);
         } catch (ApaczkaException $exception) {
             if (!$exception->outcomeUnknown()) {
-                SendRecovery::forgetAttempt($shipment);
+                SendRecovery::forgetAttempt($shipment, $attempt);
 
                 throw ShipmentOperationFailed::carrier($exception->getMessage());
             }
 
-            throw $this->outcomeUnknown($shipment, $exception);
+            throw $this->outcomeUnknown($shipment, $attempt, $exception);
         } catch (Throwable $exception) {
-            throw $this->outcomeUnknown($shipment, $exception);
+            throw $this->outcomeUnknown($shipment, $attempt, $exception);
         }
 
         $created = is_array($response['order'] ?? null) ? $response['order'] : [];
         $orderId = self::scalar($created['id'] ?? null);
 
         if ($orderId === null) {
-            throw $this->outcomeUnknown($shipment);
+            throw $this->outcomeUnknown($shipment, $attempt);
         }
 
+        $waybill = self::scalar($created['waybill_number'] ?? null);
+
         try {
-            SendRecovery::recordSent($shipment, $orderId, self::scalar($created['waybill_number'] ?? null));
+            SendRecovery::recordSent($shipment, $attempt, $orderId, $waybill);
+        } catch (ApaczkaSendSuperseded $exception) {
+            // A newer attempt owns the row: this order is an extra one the owner has to cancel.
+            Log::error('Apaczka created an order for a send attempt that no longer owns the shipment; cancel it in the Apaczka panel.', ['shipment' => $shipment->id, 'apaczka_order_id' => $orderId, 'waybill' => $waybill]);
+
+            throw $exception;
         } catch (Throwable $exception) {
             // The order exists but the row could not record it: the owner adopts it by its id.
+            Log::error('Apaczka created an order the shipment could not record; adopt it by its id.', ['shipment' => $shipment->id, 'apaczka_order_id' => $orderId, 'waybill' => $waybill, 'exception' => $exception::class]);
+
             throw ApaczkaSendOutcomeUnknown::forShipment($shipment, $exception);
         }
 
@@ -227,7 +237,7 @@ final readonly class ApaczkaShipments
      * Flags the row's attempt for the owner and returns the exception for shipping-core, which
      * keeps the row Created and active and shows its message.
      */
-    private function outcomeUnknown(Shipment $shipment, ?Throwable $cause = null): ApaczkaSendOutcomeUnknown
+    private function outcomeUnknown(Shipment $shipment, string $attempt, ?Throwable $cause = null): ApaczkaSendOutcomeUnknown
     {
         Log::warning('Apaczka order_send ended without a usable answer; the shipment waits for the owner.', [
             'shipment' => $shipment->id,
@@ -235,7 +245,7 @@ final readonly class ApaczkaShipments
             'status' => $cause?->getCode(),
         ]);
 
-        SendRecovery::markOutcomeUnknown($shipment);
+        SendRecovery::markOutcomeUnknown($shipment, $attempt);
 
         return ApaczkaSendOutcomeUnknown::forShipment($shipment, $cause);
     }
@@ -313,11 +323,12 @@ final readonly class ApaczkaShipments
 
     /**
      * cancel_order/{id}/. Apaczka refuses once the parcel was handed over; its error texts are
-     * not documented, so every refusal reads as "too late".
+     * not documented, so a refusal of a dispatched parcel (Confirmed or later) reads as "too
+     * late", and any other refusal shows Apaczka's own reason (cut, the secret masked).
      *
-     * @return bool false when Apaczka refuses
+     * @return bool false when Apaczka refuses a dispatched parcel
      *
-     * @throws ShipmentOperationFailed when Apaczka cannot be reached
+     * @throws ShipmentOperationFailed when Apaczka cannot be reached, or refuses a parcel not dispatched yet
      */
     public function cancel(Shipment $shipment): bool
     {
@@ -332,7 +343,11 @@ final readonly class ApaczkaShipments
                 throw ShipmentOperationFailed::carrier($exception->getMessage(), transient: true);
             }
 
-            return false;
+            if ($shipment->status->isDispatched()) {
+                return false;
+            }
+
+            throw ShipmentOperationFailed::carrier($exception->getMessage());
         }
 
         return true;
@@ -426,8 +441,9 @@ final readonly class ApaczkaShipments
 
     /**
      * The 'products' template reads the order items of the shipment's line: the bulk line
-     * travels as one parcel (the weights added up, the largest size per side), a separate line
-     * as one parcel per unit. An unknown weight or size, and a line without items (an order from
+     * travels as the number of packages the checkout priced (bulkPackageCount()), each with an
+     * equal share of the weights added up and the largest size per side; a separate line as one
+     * parcel per unit. An unknown weight or size, and a line without items (an order from
      * before order_items.shipment_line_key), take the settings parcel, as the 'default' template
      * does.
      *
@@ -480,7 +496,39 @@ final readonly class ApaczkaShipments
             return $parcels === [] ? [$unknown] : $parcels;
         }
 
-        return [new Parcel($weight, $dimensions[0] ?? null, $dimensions[1] ?? null, $dimensions[2] ?? null)];
+        $count = self::bulkPackageCount($request->order, $items->filter($isProduct)->map(static fn (OrderItem $item): array => [$products->get($item->getAttribute('itemable_id')), (int) $item->quantity])->all());
+
+        return array_fill(0, $count, new Parcel($weight === null ? null : (int) ceil($weight / $count), $dimensions[0] ?? null, $dimensions[1] ?? null, $dimensions[2] ?? null));
+    }
+
+    /**
+     * The bulk line's package count, as the host checkout prices it (ShippingCalculator::
+     * packagesFor()): with the global weight coefficient setting on and a row that counts
+     * packages (calculate_weight_coefficient, bulk_capacity above 0), the products' weight
+     * coefficients times their quantities over the row's bulk capacity, rounded up; else 1.
+     *
+     * @param  array<array-key, array{0: Product|null, 1: int}>  $products  product and quantity per order item
+     */
+    private static function bulkPackageCount(Order $order, array $products): int
+    {
+        $shipping = Shipping::query()->find($order->getAttribute('shipping_id'));
+
+        if (!config('system-settings.calculate-weight-coefficient-in-bulk-shipping')
+            || !$shipping instanceof Shipping
+            || !$shipping->getAttribute('calculate_weight_coefficient')
+            || (int) $shipping->getAttribute('bulk_capacity') <= 0) {
+            return 1;
+        }
+
+        $coefficient = 0.0;
+
+        foreach ($products as [$product, $quantity]) {
+            if ($product instanceof Product) {
+                $coefficient += $quantity * (float) ($product->getAttribute('weight_coefficient') ?? 0);
+            }
+        }
+
+        return max(1, (int) ceil($coefficient / (int) $shipping->getAttribute('bulk_capacity')));
     }
 
     private static function productParcel(Product $product): Parcel

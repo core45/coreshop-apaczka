@@ -278,3 +278,30 @@ it('never prints the app secret', function (): void {
 
     Http::assertSent(static fn ($request): bool => $request->url() === ApaczkaTesting::url('me/'));
 });
+
+it('warns about a bound service mapped to on-delivery payment that cannot collect cash on delivery', function (): void {
+    config(['coreshop-shipping.payment_rules.on_delivery_by_handler' => ['apaczka_*' => 2]]);
+    apaczkaDoctorService('41', ['cod_capable' => false]);
+    apaczkaDoctorService('42', ['cod_capable' => true]);
+    apaczkaDoctorService('43', ['cod_capable' => false]);
+    Shipping::factory()->withHandler('apaczka_41')->create();
+    Shipping::factory()->withHandler('apaczka_42')->create();
+
+    $check = apaczkaDoctorCheck('apaczka.cod_capable');
+
+    // Service 43 is not bound.
+    expect($check->passed)->toBeFalse()
+        ->and($check->severity)->toBe(DoctorSeverity::Warning)
+        ->and($check->message)->toContain('apaczka_41')->not->toContain('apaczka_42')->not->toContain('apaczka_43')
+        ->and($check->fix)->toContain('apaczka:sync-services')
+        ->and($check->installSection)->toBe('Services sync');
+
+    ApaczkaService::query()->where('service_id', '41')->update(['cod_capable' => true]);
+
+    expect(apaczkaDoctorCheck('apaczka.cod_capable')->passed)->toBeTrue();
+
+    ApaczkaService::query()->where('service_id', '41')->update(['cod_capable' => false]);
+    config(['coreshop-shipping.payment_rules.on_delivery_by_handler' => []]);
+
+    expect(apaczkaDoctorCheck('apaczka.cod_capable')->passed)->toBeTrue();
+});

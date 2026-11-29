@@ -435,3 +435,21 @@ it('fills missing parcel dimensions and weight from the settings', function (): 
         'dimension3' => 12,
     ]]);
 });
+
+it('falls back to the zone rate above apaczka.quote.max_parcels without calling Apaczka or opening the breaker', function (): void {
+    $handler = quoteTestHandler();
+    $row = quoteTestRow($handler);
+    Http::fake([ApaczkaTesting::url('order_valuation/') => quoteTestPrice('21', 2460)]);
+    $parcel = new Parcel(2000, 400, 300, 200);
+
+    expect($handler->quoteShipping(quoteTestRequest($row, parcels: array_fill(0, 21, $parcel))))->toBeNull()
+        ->and(Cache::has(ApaczkaPriceQuoter::BREAKER_KEY))->toBeFalse();
+    Http::assertNothingSent();
+
+    expect($handler->quoteShipping(quoteTestRequest($row, parcels: array_fill(0, 20, $parcel)))?->grossAmount)->toBe(2460);
+
+    config(['apaczka.quote.max_parcels' => 5]);
+
+    expect($handler->quoteShipping(quoteTestRequest($row, parcels: array_fill(0, 6, $parcel))))->toBeNull();
+    Http::assertSentCount(1);
+});

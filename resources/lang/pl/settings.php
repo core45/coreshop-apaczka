@@ -47,6 +47,10 @@ return [
         'cod_bankaccount' => 'Używany tylko wtedy, gdy nie ustawiono identyfikatora konta z Apaczki.',
     ],
 
+    'validation' => [
+        'cod_bankaccount' => 'To nie jest poprawny numer konta: wpisz 26-cyfrowy numer rachunku (NRB) lub IBAN i sprawdź, czy nie ma literówki.',
+    ],
+
     'hint' => [
         'default' => 'Domyślne',
         'stored' => 'Ustawione na tej stronie',

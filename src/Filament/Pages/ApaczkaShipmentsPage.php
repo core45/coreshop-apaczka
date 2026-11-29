@@ -175,10 +175,16 @@ final class ApaczkaShipmentsPage extends Page implements HasTable
                     ->authorize(fn (Shipment $record): bool => Gate::allows('update', $record))
                     ->requiresConfirmation()
                     ->modalHeading(__('apaczka::shipments.recovery.confirm_heading'))
-                    ->modalDescription(fn (Shipment $record): string => __(
-                        SendRecovery::isMarkedUnknown($record) ? 'apaczka::shipments.recovery.confirm_unanswered' : 'apaczka::shipments.recovery.confirm_interrupted',
-                        ['reference' => (string) $record->reference, 'time' => self::attemptTime($record)],
-                    ))
+                    ->modalDescription(fn (Shipment $record): string => match (true) {
+                        // Too soon after the send: explain when it opens; confirming is refused until then.
+                        !SendRecovery::canConfirmNotSent($record) => __('apaczka::shipments.recovery.confirm_too_early', [
+                            'reference' => (string) $record->reference,
+                            'time' => self::attemptTime($record),
+                            'available' => SendRecovery::localTime(SendRecovery::confirmNotSentAvailableAt($record)),
+                        ]),
+                        SendRecovery::isMarkedUnknown($record) => __('apaczka::shipments.recovery.confirm_unanswered', ['reference' => (string) $record->reference, 'time' => self::attemptTime($record)]),
+                        default => __('apaczka::shipments.recovery.confirm_interrupted', ['reference' => (string) $record->reference, 'time' => self::attemptTime($record)]),
+                    })
                     ->action(function (Shipment $record): void {
                         abort_unless(Gate::allows('update', $record), 403);
 

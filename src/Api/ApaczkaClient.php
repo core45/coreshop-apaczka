@@ -58,6 +58,12 @@ final class ApaczkaClient
 
         $status = (int) $body['status'];
 
+        // Apaczka answers HTTP 200 with its own status in the body: a server error there may come
+        // after the request was executed, so it is no refusal.
+        if ($status >= 500) {
+            throw ApaczkaException::unknownOutcome($status);
+        }
+
         if ($status !== 200) {
             $message = is_string($body['message'] ?? null) && $body['message'] !== '' ? $body['message'] : 'Apaczka refused the request.';
 

@@ -57,6 +57,7 @@ function apaczkaExpectedInstallSections(): array
         'apaczka.sender_incomplete' => 'Settings page',
         'apaczka.cod_bank_account' => 'Settings page',
         'apaczka.cod_limit_default' => 'Settings page',
+        'apaczka.cod_capable' => 'Services sync',
         'apaczka.webhook' => 'Webhook',
         'apaczka.schedule' => 'Schedule',
         'apaczka.host.structured_address' => 'Structured alternative address',

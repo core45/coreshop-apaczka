@@ -182,3 +182,21 @@ it('uses order/{id}/ in the sandbox', function (): void {
     expect(apaczkaTrackingHandler()->track($production)->events)->toBe([]);
     Http::assertSent(static fn (Request $request): bool => $request->url() === ApaczkaTesting::url('order/9010/'));
 });
+
+it('lets a real Delivered apply after the order/{id}/ fallback stamped with the poll time', function (): void {
+    ApaczkaTesting::configure(sandbox: true);
+    Http::fake([ApaczkaTesting::url('order/9001/') => apaczkaTrackingAnswer(['order' => ['id' => 9001, 'status' => 'POSTED', 'waybill_number' => 'WB9001']])]);
+    $shipment = apaczkaTrackingShipment('9001');
+
+    $this->artisan('apaczka:refresh-shipments')->assertSuccessful();
+
+    expect($shipment->fresh()->status)->toBe(ShipmentStatus::InTransit);
+
+    // Delivered at 10:30 Warsaw time (09:30Z), before the 10:00Z poll.
+    $push = json_encode(['orderNumber' => '9001', 'statuses' => [['status' => 'DELIVERED', 'updatedAt' => '2026-12-01T10:30:00']]], JSON_THROW_ON_ERROR);
+    $signature = hash_hmac('sha256', ApaczkaTesting::APP_ID.'::'.$push.':', ApaczkaTesting::APP_SECRET);
+
+    $this->call('POST', '/webhooks/apaczka/'.WebhookSecret::path(), [], [], [], ['CONTENT_TYPE' => 'application/json'], '{"signature":"'.$signature.'","response":'.$push.'}')->assertOk();
+
+    expect($shipment->fresh()->status)->toBe(ShipmentStatus::Delivered);
+});

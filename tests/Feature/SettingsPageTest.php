@@ -6,6 +6,8 @@ use App\Models\SystemSetting;
 use Core45\Apaczka\Enums\PickupType;
 use Core45\Apaczka\Filament\ApaczkaPlugin;
 use Core45\Apaczka\Filament\Pages\ApaczkaSettingsPage;
+use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
+use Core45\Apaczka\Services\ApaczkaServiceData;
 use Core45\Apaczka\Settings\ApaczkaSettings;
 use Core45\Apaczka\Tests\Support\ApaczkaTesting;
 use Core45\Shipping\Tests\Support\ShipmentTesting;
@@ -140,4 +142,60 @@ it('answers the cash on delivery ceiling per service from the page, then config'
     expect($settings->codMaxAmount('41'))->toBe(120000)
         ->and($settings->usesDefaultCodMax('41'))->toBeFalse()
         ->and($settings->codMaxAmount('42'))->toBe(500000);
+});
+
+it('refuses a cod bank account number whose checksum is wrong', function (string $account, bool $valid): void {
+    $this->actingAs(ShipmentTesting::staff(['Update:SystemSetting']));
+
+    $page = Livewire::test(ApaczkaSettingsPage::class)
+        ->fillForm(completeApaczkaForm(['cod_bankaccount' => $account]))
+        ->call('save');
+
+    if ($valid) {
+        $page->assertHasNoFormErrors();
+        expect(app(ApaczkaSettings::class)->codBankAccount())->not->toBeNull();
+    } else {
+        $page->assertHasFormErrors(['cod_bankaccount']);
+        expect(app(ApaczkaSettings::class)->codBankAccount())->toBeNull();
+    }
+})->with([
+    'a Polish NRB with spaces' => ['61 1090 1014 0000 0712 1981 2874', true],
+    'an IBAN' => ['PL61109010140000071219812874', true],
+    'a German IBAN' => ['DE89370400440532013000', true],
+    'one wrong digit' => ['61109010140000071219812875', false],
+    'too short' => ['6110901014', false],
+    'letters' => ['PL61ABCD', false],
+]);
+
+it('counts a stored account number with a wrong checksum as no account', function (): void {
+    $settings = app(ApaczkaSettings::class);
+    config(['system-settings' => [...(array) config('system-settings'), ApaczkaSettings::COD_BANKACCOUNT => '61109010140000071219812875']]);
+
+    expect($settings->codBankAccount())->toBeNull();
+
+    config(['system-settings' => [...(array) config('system-settings'), ApaczkaSettings::COD_BANKACCOUNT => '61 1090 1014 0000 0712 1981 2874']]);
+
+    expect($settings->codBankAccount())->toBe(['bankaccount' => '61109010140000071219812874']);
+});
+
+it('offers cash on delivery only while a bank account is set', function (): void {
+    $handler = new ApaczkaServiceHandler(new ApaczkaServiceData(
+        serviceId: '21',
+        name: 'Service 21',
+        supplier: 'DHL',
+        domestic: true,
+        pickupCourier: false,
+        doorToDoor: true,
+        doorToPoint: false,
+        pointToPoint: false,
+        pointToDoor: false,
+        codCapable: true,
+        pointsType: null,
+    ));
+
+    expect($handler->supportsCashOnDelivery())->toBeFalse();
+
+    app(ApaczkaSettings::class)->save([ApaczkaSettings::COD_BANKACCOUNT_ID => '4455']);
+
+    expect($handler->supportsCashOnDelivery())->toBeTrue();
 });

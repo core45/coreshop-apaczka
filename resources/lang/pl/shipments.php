@@ -26,6 +26,8 @@ return [
         'adopt_cancelled' => 'Zlecenie Apaczki :id jest anulowane.',
         'confirmed_not_sent' => 'Apaczka nie utworzyła tego zlecenia (potwierdzone przez właściciela). Można je wysłać ponownie.',
         'order_known' => 'Apaczka utworzyła zlecenie :id dla tej przesyłki, więc nie jest ona niewysłana: przejmij je („Przejmij zlecenie Apaczki” na stronie Przesyłki Apaczki albo apaczka:resolve-send bez opcji).',
+        'confirm_too_early' => 'Apaczka może jeszcze tworzyć to zlecenie, a jej panel może go jeszcze nie pokazywać. „Potwierdzam: niewysłane” będzie dostępne o :time: wtedy sprawdź panel Apaczki jeszcze raz.',
+        'send_superseded' => 'Ta wysyłka przesyłki :shipment została zatrzymana: przesyłka ma już paczkę albo nowsza wysyłka zastąpiła tę. Nic z tej wysyłki nie zostało zapisane.',
     ],
     'resolve' => [
         'one_option' => 'Podaj tylko jedną z opcji --order-id lub --not-sent.',
@@ -67,6 +69,7 @@ return [
         'confirm_heading' => 'Apaczka nie ma zlecenia dla tej przesyłki?',
         'confirm_unanswered' => 'Apaczka nie odpowiedziała na wysyłkę tej przesyłki (:time), więc zlecenie może istnieć. Najpierw wyszukaj w panelu Apaczki numer referencyjny :reference, a jeśli zlecenie tam jest, użyj „Przejmij zlecenie Apaczki”. Potwierdzenie zwalnia linię: następne Utwórz lub Ponów wyśle nowe zlecenie, a jeśli Apaczka ma to zlecenie, paczka zostanie wysłana dwa razy.',
         'confirm_interrupted' => 'Uwaga: wysyłka tej przesyłki zaczęła się :time i nigdy się nie skończyła, bo proces zatrzymał się w trakcie wywołania Apaczki. Apaczka mogła już utworzyć zlecenie. Zanim potwierdzisz, wyszukaj w panelu Apaczki numer referencyjny :reference, a jeśli zlecenie tam jest, użyj „Przejmij zlecenie Apaczki”. Potwierdzenie zwalnia linię: następne Utwórz lub Ponów wyśle nowe zlecenie, a jeśli Apaczka ma to zlecenie, paczka zostanie wysłana dwa razy.',
+        'confirm_too_early' => 'Jeszcze nie: wysyłka zaczęła się :time, a Apaczka może wciąż tworzyć zlecenie, którego jej panel może jeszcze nie pokazywać. Ta opcja będzie dostępna :available; do tego czasu użyj „Przejmij zlecenie Apaczki”, jeśli zlecenie z numerem referencyjnym :reference jest już w panelu Apaczki.',
         'not_sent' => 'Przesyłka jest oznaczona jako niewysłana; jej linia jest znowu wolna.',
         'failed' => 'Nie udało się rozstrzygnąć przesyłki',
         'unexpected' => 'Coś poszło nie tak; szczegóły są w logu.',

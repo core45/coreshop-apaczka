@@ -7,6 +7,7 @@ use Core45\Apaczka\ApaczkaServiceProvider;
 use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
 use Core45\Apaczka\Models\ApaczkaService;
+use Core45\Apaczka\Settings\ApaczkaSettings;
 use Core45\Shipping\ShippingHandlerRegistry;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -31,6 +32,8 @@ it('registers one handler per active service as apaczka_{service_id}', function 
     makeApaczkaServiceRow('21', 'DHL Krajowy');
     makeApaczkaServiceRow('30', 'InPost Paczkomat', ['door_to_point' => true, 'cod_capable' => true]);
     makeApaczkaServiceRow('40', 'Retired', ['active' => false]);
+    // Cash on delivery also needs the payout bank account.
+    config(['system-settings' => [...(array) config('system-settings'), ApaczkaSettings::COD_BANKACCOUNT_ID => '77']]);
     $registry = new ShippingHandlerRegistry;
 
     $count = (new HandlerRegistrar)->register($registry);
@@ -41,7 +44,8 @@ it('registers one handler per active service as apaczka_{service_id}', function 
         ->and($registry->get('apaczka_30')->requiresDeliveryPoint())->toBeTrue()
         ->and($registry->get('apaczka_30')->pickerComponent())->toBe(ApaczkaServiceHandler::PICKER)
         ->and($registry->get('apaczka_21')->pickerComponent())->toBeNull()
-        ->and($registry->get('apaczka_30')->supportsCashOnDelivery())->toBeTrue();
+        ->and($registry->get('apaczka_30')->supportsCashOnDelivery())->toBeTrue()
+        ->and($registry->get('apaczka_21')->supportsCashOnDelivery())->toBeFalse();
 });
 
 it('labels a handler with the Apaczka service name', function (): void {

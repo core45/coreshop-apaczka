@@ -35,12 +35,12 @@ final class ApaczkaException extends RuntimeException
     }
 
     /**
-     * The request was sent but the answer is a gateway error (HTTP 5xx) or not Apaczka's JSON:
-     * the outcome is unknown.
+     * The request was sent but the answer is a server error (an HTTP 5xx, or a body status of 500
+     * or more) or not Apaczka's JSON: the outcome is unknown.
      */
-    public static function unknownOutcome(int $httpStatus): self
+    public static function unknownOutcome(int $status): self
     {
-        return new self("Apaczka returned an unusable answer (HTTP {$httpStatus}).", $httpStatus, true);
+        return new self("Apaczka returned an unusable answer (status {$status}).", $status, true);
     }
 
     /**

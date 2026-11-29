@@ -26,6 +26,8 @@ return [
         'adopt_cancelled' => 'Apaczka order :id is cancelled.',
         'confirmed_not_sent' => 'Apaczka did not create this order (confirmed by the owner). It can be sent again.',
         'order_known' => 'Apaczka created order :id for this shipment, so it is not unsent: adopt it ("Adopt Apaczka order" on the Apaczka shipments page, or apaczka:resolve-send without options).',
+        'confirm_too_early' => 'Apaczka may still be creating this order, and its panel may not list it yet. "Confirmed not sent" opens at :time: check the Apaczka panel again then.',
+        'send_superseded' => 'This send of shipment :shipment was stopped: the shipment has its parcel by now, or a newer send replaced this one. Nothing of this send was stored.',
     ],
     'resolve' => [
         'one_option' => 'Give only one of --order-id or --not-sent.',
@@ -67,6 +69,7 @@ return [
         'confirm_heading' => 'Apaczka has no order for this shipment?',
         'confirm_unanswered' => 'Apaczka did not answer the send of this shipment (:time), so the order may exist. Search the Apaczka panel for reference :reference first, and if the order is there, use "Adopt Apaczka order" instead. Confirming frees the line: the next Create or Retry sends a new order, and if Apaczka has this one, the parcel is sent twice.',
         'confirm_interrupted' => 'Warning: the send of this shipment started at :time and never finished, because the process stopped during the Apaczka call. Apaczka may well have created the order. Search the Apaczka panel for reference :reference before you confirm, and if the order is there, use "Adopt Apaczka order" instead. Confirming frees the line: the next Create or Retry sends a new order, and if Apaczka has this one, the parcel is sent twice.',
+        'confirm_too_early' => 'Not yet: the send started at :time, and Apaczka may still be creating the order, which its panel may not list yet. This opens :available; until then, use "Adopt Apaczka order" if the order with reference :reference is already in the Apaczka panel.',
         'not_sent' => 'The shipment is marked as not sent; its line is free again.',
         'failed' => 'The shipment could not be resolved',
         'unexpected' => 'Something went wrong; the details are in the log.',

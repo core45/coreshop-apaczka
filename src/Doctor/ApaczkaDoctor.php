@@ -132,6 +132,7 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
             $this->pointsShrunkCheck($boundServices),
             $this->senderCheck(),
             ...$this->cashOnDeliveryChecks($boundServices),
+            $this->codCapableCheck($boundServices),
             $this->webhookCheck(),
             $this->scheduleCheck(),
             $this->structuredAddressCheck(),
@@ -436,6 +437,33 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
                 installSection: self::SECTION_SETTINGS,
             ),
         ];
+    }
+
+    /**
+     * A bound service the payment rules map to an on-delivery payment, but whose synced
+     * service_structure/ entry is not COD-capable: checkout never offers that payment for it, so
+     * cash on delivery silently disappears. A warning, since the detection of COD in the synced
+     * options is not confirmed yet.
+     *
+     * @param  Collection<string, ApaczkaService>  $boundServices
+     */
+    private function codCapableCheck(Collection $boundServices): DoctorCheck
+    {
+        $notCapable = $boundServices
+            ->filter(fn (ApaczkaService $service, string $key): bool => !$service->cod_capable && $this->paymentMap->paymentIdFor($key) !== null)
+            ->keys()
+            ->all();
+
+        return new DoctorCheck(
+            id: 'apaczka.cod_capable',
+            passed: $notCapable === [],
+            severity: DoctorSeverity::Warning,
+            message: $notCapable === []
+                ? 'Every bound service mapped to on-delivery payment can collect cash on delivery.'
+                : 'On-delivery payment is mapped for these bound services, but their synced Apaczka service is not cash-on-delivery capable, so checkout never offers that payment for them: '.implode(', ', $notCapable).'.',
+            fix: $notCapable === [] ? null : 'Run php artisan '.SyncServicesCommand::NAME.' and check again. If the services still show no cash on delivery, check in the Apaczka panel whether the account offers it for them, or remove them from coreshop-shipping.payment_rules.on_delivery_by_handler.',
+            installSection: self::SECTION_SERVICES,
+        );
     }
 
     /**

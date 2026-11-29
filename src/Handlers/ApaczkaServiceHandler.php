@@ -113,9 +113,13 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
         );
     }
 
+    /**
+     * A COD-capable service, while a payout bank account is set: without one no shipment with cash
+     * on delivery can be created. Read per call, since handlers live in a boot-time registry.
+     */
     public function supportsCashOnDelivery(): bool
     {
-        return $this->service->codCapable;
+        return $this->service->codCapable && app(ApaczkaSettings::class)->codBankAccount() !== null;
     }
 
     /**
@@ -177,10 +181,10 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
     /**
      * tracking/{waybill}/ in production. The sandbox has no tracking/, and a shipment without a
      * waybill yet has nothing to track there, so both read order/{id}/ instead. Its one status has
-     * no time of its own and is stamped with the poll time, which shipping-core reads as the
-     * newest event; so it becomes an event only when it moves the shipment to a later stage.
-     * A lagging answer (a push already moved the row on) is dropped and cannot mask later
-     * pushes, and repeated polls add no history.
+     * no time of its own: it is stamped with the poll time and sent as a local event, which only
+     * moves the shipment forward and never hides a carrier event (a push) stamped earlier. It
+     * becomes an event only when it moves the shipment to a later stage, so a lagging answer is
+     * dropped and repeated polls add no history.
      *
      * @throws ShipmentOperationFailed
      */
@@ -213,7 +217,7 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
         $status = self::scalar($order['status'] ?? null);
         $mapped = $status === null ? null : ApaczkaStatusMap::map($status);
         $events = $status !== null && $mapped instanceof ShipmentStatus && self::stage($mapped) > self::stage($shipment->status)
-            ? [new TrackingEvent($status, CarbonImmutable::now(), $mapped, ['source' => 'order', 'status' => $status])]
+            ? [new TrackingEvent($status, CarbonImmutable::now(), $mapped, ['source' => 'order', 'status' => $status], local: true)]
             : [];
 
         return new TrackingResult($events, self::scalar($order['waybill_number'] ?? null));

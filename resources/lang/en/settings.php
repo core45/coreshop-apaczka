@@ -47,6 +47,10 @@ return [
         'cod_bankaccount' => 'Used only when no Apaczka account id is set.',
     ],
 
+    'validation' => [
+        'cod_bankaccount' => 'This is not a valid account number: enter the 26-digit Polish account number (NRB) or an IBAN, and check it for typos.',
+    ],
+
     'hint' => [
         'default' => 'Default',
         'stored' => 'Set on this page',

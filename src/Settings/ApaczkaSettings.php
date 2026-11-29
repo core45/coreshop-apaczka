@@ -7,6 +7,7 @@ namespace Core45\Apaczka\Settings;
 use App\Models\SystemSetting;
 use Core45\Apaczka\Enums\LabelFormat;
 use Core45\Apaczka\Enums\PickupType;
+use Core45\Apaczka\Support\BankAccount;
 use Core45\Shipping\Pricing\Parcel;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -120,7 +121,9 @@ final class ApaczkaSettings
     }
 
     /**
-     * The COD bank account: the Apaczka bankaccount_id is preferred over a raw account number.
+     * The COD bank account: the Apaczka bankaccount_id is preferred over a raw account number. A
+     * raw number that is not a valid NRB or IBAN (BankAccount) counts as none, so cash on
+     * delivery is not offered and no payout goes to a mistyped account.
      *
      * @return array{bankaccount_id?: string, bankaccount?: string}|null
      */
@@ -133,8 +136,9 @@ final class ApaczkaSettings
         }
 
         $account = $this->stored(self::COD_BANKACCOUNT);
+        $valid = $account === null ? null : BankAccount::normalize($account);
 
-        return $account === null ? null : ['bankaccount' => $account];
+        return $valid === null ? null : ['bankaccount' => $valid];
     }
 
     public function labelFormat(): LabelFormat

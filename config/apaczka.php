@@ -34,6 +34,8 @@ return [
     'quote' => [
         'breaker_seconds' => 120,
         'request_budget_ms' => 4000,
+        // A cart quoted as more parcels than this gets the zone rate, without an Apaczka call.
+        'max_parcels' => 20,
     ],
 
     // Cron expressions for the scheduled syncs.

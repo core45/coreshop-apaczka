@@ -102,6 +102,8 @@ it('treats an HTTP 5xx or a non-JSON body as an unknown outcome', function (Clos
     'server 500 with a json error' => [fn () => Http::response(['status' => 500, 'message' => 'boom'], 500)],
     '200 with a non-json body' => [fn () => Http::response('OK', 200)],
     '200 json without status' => [fn () => Http::response(['foo' => 'bar'], 200)],
+    '200 with a body status of 500' => [fn () => Http::response(['status' => 500, 'message' => 'Internal error', 'response' => null], 200)],
+    '200 with a body status of 503' => [fn () => Http::response(['status' => 503, 'message' => 'Service unavailable'], 200)],
 ]);
 
 it('never puts the secret in an exception or a log line', function (): void {

@@ -13,6 +13,7 @@ use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
 use Core45\Apaczka\Services\ApaczkaServiceData;
 use Core45\Apaczka\Settings\ApaczkaSettings;
 use Core45\Apaczka\Shipments\ApaczkaSendOutcomeUnknown;
+use Core45\Apaczka\Shipments\ApaczkaSendSuperseded;
 use Core45\Apaczka\Shipments\SendingMethodKey;
 use Core45\Apaczka\Shipments\SendRecovery;
 use Core45\Apaczka\Tests\Support\ApaczkaTesting;
@@ -31,6 +32,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 beforeEach(function (): void {
@@ -126,9 +128,9 @@ function shipmentsTestOrder(string $handler = 'apaczka_21', array $attributes = 
     ], $attributes));
 }
 
-function shipmentsTestItem(Order $order, string $lineKey, int $weightGrams, int $depthMm, int $widthMm, int $heightMm, int $quantity = 1): void
+function shipmentsTestItem(Order $order, string $lineKey, int $weightGrams, int $depthMm, int $widthMm, int $heightMm, int $quantity = 1, int $weightCoefficient = 0): void
 {
-    $product = Product::factory()->create(['unit_weight_g' => $weightGrams, 'depth_mm' => $depthMm, 'width_mm' => $widthMm, 'height_mm' => $heightMm]);
+    $product = Product::factory()->create(['unit_weight_g' => $weightGrams, 'depth_mm' => $depthMm, 'width_mm' => $widthMm, 'height_mm' => $heightMm, 'weight_coefficient' => $weightCoefficient]);
 
     // As the host's OrderCreator writes it.
     OrderItem::query()->forceCreate([
@@ -567,6 +569,7 @@ it('frees the line when the owner confirms it was not sent', function (): void {
     $order = shipmentsTestOrder();
     $shipment = shipmentsTestUnknownOutcome($order);
     $service = app(ShipmentService::class);
+    $this->travel(ShipmentService::STUCK_AFTER_MINUTES)->minutes();
 
     $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id])
         ->expectsOutputToContain(__('apaczka::shipments.resolve.missing_option'))
@@ -698,8 +701,8 @@ it('adopts the recorded order of an unstored send and never confirms it as not s
     Http::fake([ApaczkaTesting::url('order/9001/') => shipmentsTestAnswer(null, 500, 'Internal error')]);
     $order = shipmentsTestOrder();
     $shipment = Shipment::factory()->for($order)->create(['handler' => 'apaczka_21', 'external_id' => null, 'reference' => $order->uuid]);
-    SendRecovery::claimAttempt($shipment);
-    SendRecovery::recordSent($shipment, '9001', 'WB9001');
+    $attempt = SendRecovery::claimAttempt($shipment);
+    SendRecovery::recordSent($shipment, $attempt, '9001', 'WB9001');
     $this->travel(ShipmentService::STUCK_AFTER_MINUTES + 1)->minutes();
 
     $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id, '--not-sent' => true])->assertFailed();
@@ -724,8 +727,8 @@ it('keeps the resolve instruction when the recorded order cannot be read for an 
     shipmentsTestFake([ApaczkaTesting::url('order/9001/') => static fn () => throw new RuntimeException('Unexpected client failure')]);
     $order = shipmentsTestOrder();
     $shipment = Shipment::factory()->for($order)->create(['handler' => 'apaczka_21', 'external_id' => null, 'reference' => $order->uuid]);
-    SendRecovery::claimAttempt($shipment);
-    SendRecovery::recordSent($shipment, '9001', 'WB9001');
+    $attempt = SendRecovery::claimAttempt($shipment);
+    SendRecovery::recordSent($shipment, $attempt, '9001', 'WB9001');
     $this->travel(ShipmentService::STUCK_AFTER_MINUTES + 1)->minutes();
 
     $retried = app(ShipmentService::class)->retry($shipment->fresh());
@@ -737,4 +740,121 @@ it('keeps the resolve instruction when the recorded order cannot be read for an 
         ->and($stored->error)->toBe(__('apaczka::shipments.errors.outcome_unknown', ['shipment' => $stored->id]))
         ->and(SendRecovery::knownOrderId($stored))->toBe('9001')
         ->and(shipmentsTestSentOrders())->toBe([]);
+});
+
+it('keeps the row Created and active when order_send answers with a body status of 500', function (): void {
+    shipmentsTestFake([ApaczkaTesting::url('order_send/') => shipmentsTestAnswer(null, 500, 'Internal error')]);
+    $service = app(ShipmentService::class);
+
+    $shipment = $service->create(shipmentsTestOrder(), OrderShipmentLine::BULK);
+
+    expect($shipment->status)->toBe(ShipmentStatus::Created)
+        ->and($shipment->fresh()->active_key)->not->toBeNull()
+        ->and($shipment->external_id)->toBeNull()
+        ->and(SendRecovery::isMarkedUnknown($shipment->fresh()))->toBeTrue();
+
+    $this->travel(ShipmentService::STUCK_AFTER_MINUTES + 1)->minutes();
+    $service->retry($shipment->fresh());
+
+    expect(shipmentsTestCalls('order_send/'))->toBe(1)
+        ->and($shipment->fresh()->status)->toBe(ShipmentStatus::Created);
+});
+
+it('refuses to confirm not sent until the send attempt is old enough to have ended', function (): void {
+    $shipment = shipmentsTestUnknownOutcome(shipmentsTestOrder());
+    $this->travel(ShipmentService::STUCK_AFTER_MINUTES - 1)->minutes();
+
+    $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id, '--not-sent' => true])
+        ->expectsOutputToContain(__('apaczka::shipments.errors.confirm_too_early', ['time' => Carbon::parse('2026-12-01 10:10:00', 'UTC')->setTimezone((string) config('app.timezone'))->format('d.m.Y H:i')]))
+        ->assertFailed();
+
+    expect($shipment->fresh()->status)->toBe(ShipmentStatus::Created)
+        ->and(SendRecovery::canConfirmNotSent($shipment->fresh()))->toBeFalse();
+
+    $this->travel(1)->minutes();
+
+    expect(SendRecovery::canConfirmNotSent($shipment->fresh()))->toBeTrue();
+
+    $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id, '--not-sent' => true])->assertSuccessful();
+
+    expect($shipment->fresh()->status)->toBe(ShipmentStatus::Failed);
+});
+
+it('never sends from a stale worker once another attempt stored the order', function (): void {
+    $order = shipmentsTestOrder();
+    $shipment = Shipment::factory()->for($order)->create(['handler' => 'apaczka_21', 'external_id' => null, 'reference' => $order->uuid]);
+    $staleCopy = Shipment::query()->findOrFail($shipment->id);
+    shipmentsTestFake([ApaczkaTesting::url('order_valuation/') => static function (Request $request) use ($shipment): PromiseInterface {
+        // While this worker waits on the valuation, another one sends the parcel and stores it.
+        Shipment::query()->whereKey($shipment->id)->update(['external_id' => '9500', 'tracking_number' => 'WB9500']);
+
+        return shipmentsTestAnswer(['price_table' => ['21' => ['price' => 1000, 'price_gross' => 1230]]]);
+    }]);
+
+    expect(fn () => app(ShippingHandlerRegistry::class)->get('apaczka_21')->createShipment(shipmentsTestRequest($staleCopy, $order)))
+        ->toThrow(ApaczkaSendSuperseded::class);
+
+    $stored = $shipment->fresh();
+
+    expect(shipmentsTestSentOrders())->toBe([])
+        ->and($stored->external_id)->toBe('9500')
+        ->and($stored->meta)->not->toHaveKey('apaczka');
+});
+
+it('keeps the newer attempt when a stale send ends after it', function (string $answer): void {
+    Log::spy();
+    $order = shipmentsTestOrder();
+    $shipment = Shipment::factory()->for($order)->create(['handler' => 'apaczka_21', 'external_id' => null, 'reference' => $order->uuid]);
+    $newer = ['send_attempted_at' => '2026-12-01T10:20:00+00:00', 'attempt' => 'newer-attempt'];
+    shipmentsTestFake([ApaczkaTesting::url('order_send/') => static function () use ($shipment, $newer, $answer): PromiseInterface {
+        // The owner confirmed this attempt as not sent meanwhile, and a Retry claimed a new one.
+        $row = Shipment::query()->findOrFail($shipment->id);
+        $row->forceFill(['meta' => [...($row->meta ?? []), SendRecovery::META => $newer]])->save();
+
+        return match ($answer) {
+            'answered' => shipmentsTestAnswer(['order' => ['id' => 9001, 'waybill_number' => 'WB9001', 'status' => 'NEW']]),
+            'timed out' => throw new ConnectionException('cURL error 28: Operation timed out'),
+            'refused' => shipmentsTestAnswer(null, 400, 'Receiver phone is invalid'),
+        };
+    }]);
+
+    expect(fn () => app(ShippingHandlerRegistry::class)->get('apaczka_21')->createShipment(shipmentsTestRequest($shipment, $order)))
+        ->toThrow(ApaczkaSendSuperseded::class);
+
+    expect($shipment->fresh()->meta[SendRecovery::META])->toBe($newer)
+        ->and($shipment->fresh()->status)->toBe(ShipmentStatus::Created);
+
+    if ($answer === 'answered') {
+        Log::shouldHaveReceived('error')->withArgs(static fn (string $message, array $context): bool => ($context['apaczka_order_id'] ?? null) === '9001')->once();
+    }
+})->with(['answered', 'timed out', 'refused']);
+
+it('books as many parcels for the bulk line as the checkout quoted', function (): void {
+    shipmentsTestFake();
+    config(['system-settings.calculate-weight-coefficient-in-bulk-shipping' => true]);
+    $shipping = Shipping::factory()->withHandler('apaczka_21')->create(['calculate_weight_coefficient' => true, 'bulk_capacity' => 10]);
+    $order = shipmentsTestOrder(attributes: ['shipping_id' => $shipping->id]);
+    shipmentsTestItem($order, OrderShipmentLine::BULK, 9000, 400, 300, 200, quantity: 3, weightCoefficient: 9);
+    $other = shipmentsTestOrder(attributes: ['shipping_id' => $shipping->id]);
+    shipmentsTestItem($other, OrderShipmentLine::BULK, 9000, 400, 300, 200, quantity: 3, weightCoefficient: 9);
+
+    app(ShipmentService::class)->create($order, OrderShipmentLine::BULK);
+    // The settings parcel template still overrides the products.
+    app(ShipmentService::class)->create($other, OrderShipmentLine::BULK, new ShipmentOptions(parcelTemplate: 'default'));
+    $sent = shipmentsTestSentOrders();
+
+    expect($sent[0]['shipment'])->toHaveCount(3)
+        ->and(array_column($sent[0]['shipment'], 'weight'))->toEqual([9.0, 9.0, 9.0])
+        ->and($sent[0]['shipment'][0]['dimension1'])->toBe(40)
+        ->and($sent[1]['shipment'])->toHaveCount(1);
+});
+
+it('shows Apaczka\'s own reason when it refuses to cancel an order not handed over yet', function (): void {
+    $order = shipmentsTestOrder();
+    $created = Shipment::factory()->for($order)->create(['handler' => 'apaczka_21', 'external_id' => '9001']);
+    Http::fake([ApaczkaTesting::url('cancel_order/9001/') => shipmentsTestAnswer(null, 400, 'Order 9001 is locked by a pending pickup request')]);
+
+    expect(fn () => app(ShipmentService::class)->cancel($created))
+        ->toThrow(ShipmentOperationFailed::class, 'Order 9001 is locked by a pending pickup request');
+    expect($created->fresh()->status)->toBe(ShipmentStatus::Created);
 });
