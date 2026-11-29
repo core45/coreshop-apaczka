@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Core45\Apaczka\Handlers;
 
 use App\Models\Currency;
+use Core45\Apaczka\Models\ApaczkaPoint;
 use Core45\Apaczka\Services\ApaczkaServiceData;
 use Core45\Shipping\Contracts\ShippingHandler;
 use Core45\Shipping\DeliveryPoint;
@@ -49,7 +50,32 @@ final readonly class ApaczkaServiceHandler implements ShippingHandler
 
     public function resolvePoint(string $code): ?DeliveryPoint
     {
-        return null;
+        $code = trim($code);
+
+        if ($code === '' || $this->service->pointsType === null || $this->service->pointsType === '') {
+            return null;
+        }
+
+        $point = ApaczkaPoint::query()
+            ->where('points_type', $this->service->pointsType)
+            ->where('code', $code)
+            ->where('operating', true)
+            ->first();
+
+        if ($point === null) {
+            return null;
+        }
+
+        return new DeliveryPoint(
+            handler: $this->key(),
+            code: $point->code,
+            label: $point->name,
+            addressLines: array_values(array_filter([$point->street, trim($point->postcode.' '.$point->city)], static fn (string $line): bool => $line !== '')),
+            city: $point->city,
+            postcode: $point->postcode,
+            country: strtoupper($point->country_code),
+            meta: [DeliveryPoint::META_CASH_ON_DELIVERY => $point->cod, 'supplier' => $point->supplier],
+        );
     }
 
     public function supportsCashOnDelivery(): bool

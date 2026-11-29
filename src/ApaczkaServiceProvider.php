@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Core45\Apaczka;
 
+use Core45\Apaczka\Console\SyncPointsCommand;
 use Core45\Apaczka\Console\SyncServicesCommand;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
 use Core45\Shipping\ShippingHandlerRegistry;
@@ -22,7 +23,7 @@ final class ApaczkaServiceProvider extends ServiceProvider
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
 
         if ($this->app->runningInConsole()) {
-            $this->commands([SyncServicesCommand::class]);
+            $this->commands([SyncServicesCommand::class, SyncPointsCommand::class]);
         }
 
         // Handlers are registered in boot(), never register(): see ShippingHandlerRegistry.
