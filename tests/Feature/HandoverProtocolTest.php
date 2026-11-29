@@ -10,6 +10,7 @@ use Core45\Shipping\Models\Shipment;
 use Core45\Shipping\Shipments\ShipmentService;
 use Core45\Shipping\Tests\Support\ShipmentTesting;
 use Filament\Actions\Testing\TestAction;
+use Filament\Notifications\Notification;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -46,6 +47,14 @@ function handoverTestUnknownOutcome(bool $answerLost = true): Shipment
     }
 
     return $shipment;
+}
+
+/**
+ * The danger notification a refused handover protocol shows.
+ */
+function handoverTestRefusal(string $body): Notification
+{
+    return Notification::make()->title(__('apaczka::shipments.handover.failed'))->body($body)->danger()->persistent();
 }
 
 /**
@@ -97,7 +106,7 @@ it('reports an Apaczka refusal as a notification', function (): void {
     Livewire::test(ApaczkaShipmentsPage::class)
         ->selectTableRecords([$shipment])
         ->callAction(TestAction::make('handoverProtocol')->table()->bulk())
-        ->assertNotified(__('apaczka::shipments.handover.failed'))
+        ->assertNotified(handoverTestRefusal('Order 9001 cannot be turned in'))
         ->assertNoFileDownloaded();
 
     expect(handoverTestSentOrderIds())->toBe([['9001']]);
@@ -113,7 +122,7 @@ it('refuses a handover protocol for more than 100 shipments or for a parcel the 
     Livewire::test(ApaczkaShipmentsPage::class)
         ->selectTableRecords($shipments->all())
         ->callAction(TestAction::make('handoverProtocol')->table()->bulk())
-        ->assertNotified(__('apaczka::shipments.handover.failed'))
+        ->assertNotified(handoverTestRefusal(__('apaczka::shipments.handover.too_many', ['max' => ApaczkaShipmentsPage::MAX_HANDOVER_SHIPMENTS])))
         ->assertNoFileDownloaded();
 
     $this->actingAs(ShipmentTesting::staff(['ViewAny:Order', 'View:Order']));
@@ -121,7 +130,7 @@ it('refuses a handover protocol for more than 100 shipments or for a parcel the 
     Livewire::test(ApaczkaShipmentsPage::class)
         ->selectTableRecords([$shipments->first()])
         ->callAction(TestAction::make('handoverProtocol')->table()->bulk())
-        ->assertNotified(__('apaczka::shipments.handover.failed'))
+        ->assertNotified(handoverTestRefusal(__('apaczka::shipments.handover.forbidden')))
         ->assertNoFileDownloaded();
 
     Http::assertNothingSent();
