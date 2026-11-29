@@ -10,6 +10,9 @@ return [
         'map_unavailable' => 'The map could not be loaded. Please try again later.',
         'point_unavailable' => 'This pickup point is not available. Please choose another one.',
     ],
+    'install' => [
+        'default_name' => 'Apaczka: :service',
+    ],
     'errors' => [
         'not_configured' => 'Apaczka is not configured: APACZKA_APP_ID or APACZKA_APP_SECRET is missing.',
         'unreachable' => 'Apaczka could not be reached.',

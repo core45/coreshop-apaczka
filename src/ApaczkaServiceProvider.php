@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Core45\Apaczka;
 
 use Core45\Apaczka\Api\ApaczkaClient;
+use Core45\Apaczka\Console\InstallCommand;
 use Core45\Apaczka\Console\RefreshShipmentsCommand;
 use Core45\Apaczka\Console\ResolveSendCommand;
 use Core45\Apaczka\Console\SyncPointsCommand;
 use Core45\Apaczka\Console\SyncServicesCommand;
+use Core45\Apaczka\Console\UninstallCommand;
 use Core45\Apaczka\Filament\ApaczkaPlugin;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
 use Core45\Apaczka\Livewire\ApaczkaPointPicker;
@@ -53,7 +55,7 @@ final class ApaczkaServiceProvider extends ServiceProvider
         Livewire::component(ApaczkaPointPicker::NAME, ApaczkaPointPicker::class);
 
         if ($this->app->runningInConsole()) {
-            $this->commands([SyncServicesCommand::class, SyncPointsCommand::class, ResolveSendCommand::class, RefreshShipmentsCommand::class]);
+            $this->commands([SyncServicesCommand::class, SyncPointsCommand::class, ResolveSendCommand::class, RefreshShipmentsCommand::class, InstallCommand::class, UninstallCommand::class]);
         }
 
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
