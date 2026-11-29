@@ -8,10 +8,12 @@ use Core45\Apaczka\Console\SyncPointsCommand;
 use Core45\Apaczka\Console\SyncServicesCommand;
 use Core45\Apaczka\Filament\ApaczkaPlugin;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
+use Core45\Apaczka\Livewire\ApaczkaPointPicker;
 use Core45\Apaczka\Pricing\ApaczkaPriceQuoter;
 use Core45\Shipping\ShippingHandlerRegistry;
 use Filament\Panel;
 use Illuminate\Support\ServiceProvider;
+use Livewire\Livewire;
 
 final class ApaczkaServiceProvider extends ServiceProvider
 {
@@ -35,6 +37,8 @@ final class ApaczkaServiceProvider extends ServiceProvider
     {
         $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'apaczka');
         $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+        $this->loadViewsFrom(__DIR__.'/../resources/views', 'apaczka');
+        Livewire::component(ApaczkaPointPicker::NAME, ApaczkaPointPicker::class);
 
         if ($this->app->runningInConsole()) {
             $this->commands([SyncServicesCommand::class, SyncPointsCommand::class]);
