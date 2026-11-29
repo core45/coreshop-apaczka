@@ -5,22 +5,32 @@ declare(strict_types=1);
 namespace Core45\Apaczka\Handlers;
 
 use App\Models\Currency;
+use App\Models\Order;
 use App\Models\Shipping;
 use Core45\Apaczka\Models\ApaczkaPoint;
 use Core45\Apaczka\Pricing\ApaczkaPriceQuoter;
 use Core45\Apaczka\Services\ApaczkaServiceData;
 use Core45\Apaczka\Settings\ApaczkaSettings;
+use Core45\Apaczka\Shipments\ApaczkaShipments;
+use Core45\Shipping\Contracts\Capabilities\CancelsShipments;
+use Core45\Shipping\Contracts\Capabilities\CreatesShipments;
+use Core45\Shipping\Contracts\Capabilities\ProvidesLabels;
 use Core45\Shipping\Contracts\Capabilities\QuotesShippingPrices;
 use Core45\Shipping\Contracts\ShippingHandler;
 use Core45\Shipping\DeliveryPoint;
+use Core45\Shipping\Models\Shipment;
 use Core45\Shipping\Pricing\Parcel;
 use Core45\Shipping\Pricing\ShippingPriceQuote;
 use Core45\Shipping\Pricing\ShippingPriceRequest;
+use Core45\Shipping\Shipments\Data\ShipmentCreationOptions;
+use Core45\Shipping\Shipments\Data\ShipmentLabel;
+use Core45\Shipping\Shipments\Data\ShipmentRequest;
+use Core45\Shipping\Shipments\Data\ShipmentResult;
 
 /**
  * One shipping handler per Apaczka service: key apaczka_{service_id}.
  */
-final readonly class ApaczkaServiceHandler implements QuotesShippingPrices, ShippingHandler
+final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesShipments, ProvidesLabels, QuotesShippingPrices, ShippingHandler
 {
     public const string KEY_PREFIX = 'apaczka_';
 
@@ -121,6 +131,36 @@ final readonly class ApaczkaServiceHandler implements QuotesShippingPrices, Ship
         return app(ApaczkaPriceQuoter::class)->quote($this->service, $request);
     }
 
+    public function shipmentOptions(Order $order): ShipmentCreationOptions
+    {
+        return self::shipments()->shipmentOptions($this->service, $order);
+    }
+
+    public function createShipment(ShipmentRequest $request): ShipmentResult
+    {
+        return self::shipments()->createShipment($this->service, $request);
+    }
+
+    public function hasLabel(Shipment $shipment): bool
+    {
+        return self::shipments()->hasLabel($shipment);
+    }
+
+    public function shipmentLabel(Shipment $shipment): ShipmentLabel
+    {
+        return self::shipments()->label($shipment);
+    }
+
+    public function canCancel(Shipment $shipment): bool
+    {
+        return self::shipments()->canCancel($shipment);
+    }
+
+    public function cancel(Shipment $shipment): bool
+    {
+        return self::shipments()->cancel($shipment);
+    }
+
     /**
      * A domestic request for the first shipping row bound to this handler: a point service is
      * priced to one operating PL point of its type, a door service to the sender's own postcode
@@ -152,6 +192,14 @@ final readonly class ApaczkaServiceHandler implements QuotesShippingPrices, Ship
         }
 
         return $this->selfTestRequest($row, $sender['postal_code'], $sender['city'], null);
+    }
+
+    /**
+     * Resolved per call like the quoter: handlers live in a boot-time singleton registry.
+     */
+    private static function shipments(): ApaczkaShipments
+    {
+        return app(ApaczkaShipments::class);
     }
 
     private function selfTestRequest(Shipping $row, string $postcode, string $city, ?string $pointCode): ShippingPriceRequest

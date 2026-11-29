@@ -52,9 +52,47 @@ final class OrderPayload
     }
 
     /**
+     * The order_send/ order of one shipment. The shop reference goes into comment, which
+     * order/{id}/ echoes, so a lost call can be matched to its row later (SendRecovery).
+     *
+     * @param  array<string, string>  $receiver  ReceiverAddress::fromOrder(), with foreign_address_id for a point
+     * @param  list<Parcel>  $parcels  a null field takes the settings parcel
+     * @param  array{type: string, date?: string, hours_from?: string, hours_to?: string}  $pickup
+     * @param  array{amount: int, currency: string, bankaccount_id?: string, bankaccount?: string}|null  $cashOnDelivery  grosze
+     * @param  int|null  $shipmentValue  declared value in grosze
+     * @return array<string, mixed>
+     */
+    public static function forShipment(
+        ApaczkaServiceData $service,
+        ApaczkaSettings $settings,
+        array $receiver,
+        array $parcels,
+        array $pickup,
+        string $reference,
+        ?array $cashOnDelivery = null,
+        ?int $shipmentValue = null,
+    ): array {
+        $defaults = $settings->parcelDefaults();
+
+        return array_filter([
+            'service_id' => self::serviceId($service),
+            'address' => [
+                'sender' => self::sender($settings),
+                'receiver' => $receiver,
+            ],
+            'shipment' => array_map(static fn (Parcel $parcel): array => self::shipment($parcel, $defaults), $parcels),
+            'pickup' => $pickup,
+            'content' => (string) __('apaczka::shipments.content', ['reference' => $reference]),
+            'comment' => $reference,
+            'cod' => $cashOnDelivery,
+            'shipment_value' => $shipmentValue,
+        ], static fn (mixed $value): bool => $value !== null);
+    }
+
+    /**
      * Apaczka service ids are integers; a non-numeric id is passed through unchanged.
      */
-    private static function serviceId(ApaczkaServiceData $service): int|string
+    public static function serviceId(ApaczkaServiceData $service): int|string
     {
         return ctype_digit($service->serviceId) ? (int) $service->serviceId : $service->serviceId;
     }

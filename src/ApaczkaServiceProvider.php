@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Core45\Apaczka;
 
+use Core45\Apaczka\Console\ResolveSendCommand;
 use Core45\Apaczka\Console\SyncPointsCommand;
 use Core45\Apaczka\Console\SyncServicesCommand;
 use Core45\Apaczka\Filament\ApaczkaPlugin;
@@ -41,7 +42,7 @@ final class ApaczkaServiceProvider extends ServiceProvider
         Livewire::component(ApaczkaPointPicker::NAME, ApaczkaPointPicker::class);
 
         if ($this->app->runningInConsole()) {
-            $this->commands([SyncServicesCommand::class, SyncPointsCommand::class]);
+            $this->commands([SyncServicesCommand::class, SyncPointsCommand::class, ResolveSendCommand::class]);
         }
 
         // Handlers are registered in boot(), never register(): see ShippingHandlerRegistry.
