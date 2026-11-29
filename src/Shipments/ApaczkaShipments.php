@@ -156,6 +156,9 @@ final readonly class ApaczkaShipments
      * meta but never stored as the external id (the store failed, or the process died). It is
      * read again with order/{id}/; when Apaczka cannot answer now, the recorded id and waybill
      * stand in. Null when the row knows no such order.
+     *
+     * @throws ApaczkaSendOutcomeUnknown when the read fails in any other way: the order exists, so
+     *                                   the row keeps it and the owner adopts it
      */
     public function knownOrderResult(Shipment $shipment): ?ShipmentResult
     {
@@ -174,6 +177,8 @@ final readonly class ApaczkaShipments
             }
         } catch (ApaczkaException $exception) {
             Log::info('Apaczka order of a recorded send could not be read; the recorded id is used.', ['shipment' => $shipment->id, 'status' => $exception->getCode()]);
+        } catch (Throwable $exception) {
+            throw ApaczkaSendOutcomeUnknown::forShipment($shipment, $exception);
         }
 
         return self::result(['id' => $orderId, 'waybill_number' => SendRecovery::knownWaybill($shipment)], [SendRecovery::META]);

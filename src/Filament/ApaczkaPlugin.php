@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Core45\Apaczka\Filament;
 
 use Core45\Apaczka\Filament\Pages\ApaczkaSettingsPage;
+use Core45\Apaczka\Filament\Pages\ApaczkaShipmentsPage;
 use Core45\Apaczka\Filament\Pages\ApaczkaShippingRowsPage;
 use Filament\Contracts\Plugin;
 use Filament\Panel;
@@ -30,6 +31,7 @@ final class ApaczkaPlugin implements Plugin
         $panel->pages([
             ApaczkaSettingsPage::class,
             ApaczkaShippingRowsPage::class,
+            ApaczkaShipmentsPage::class,
         ]);
     }
 

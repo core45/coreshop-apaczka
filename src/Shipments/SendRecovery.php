@@ -26,7 +26,7 @@ use Throwable;
  * by the next call instead of a second order. While an attempt without an order id is there, no
  * call is made for the row: the outcome is unknown until the owner checks the Apaczka panel and
  * either adopts the Apaczka order by its id (adopt()) or confirms that none was created
- * (confirmNotSent()), through apaczka:resolve-send or the row actions (C9).
+ * (confirmNotSent()), through apaczka:resolve-send or the row actions of ApaczkaShipmentsPage.
  */
 final readonly class SendRecovery
 {
@@ -88,7 +88,7 @@ final readonly class SendRecovery
             return false;
         }
 
-        if ((self::state($shipment)[self::OUTCOME_UNKNOWN] ?? false) === true) {
+        if (self::isMarkedUnknown($shipment)) {
             return true;
         }
 
@@ -97,6 +97,16 @@ final readonly class SendRecovery
         } catch (Throwable) {
             return true;
         }
+    }
+
+    /**
+     * Whether the row's send attempt ended without a usable answer (markOutcomeUnknown()). An
+     * attempt that is only old (hasUnknownOutcome()) is not marked: the process died during the
+     * call, so Apaczka may well have the order.
+     */
+    public static function isMarkedUnknown(Shipment $shipment): bool
+    {
+        return (self::state($shipment)[self::OUTCOME_UNKNOWN] ?? false) === true;
     }
 
     /**

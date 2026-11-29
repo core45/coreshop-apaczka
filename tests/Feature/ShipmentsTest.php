@@ -568,7 +568,12 @@ it('frees the line when the owner confirms it was not sent', function (): void {
     $shipment = shipmentsTestUnknownOutcome($order);
     $service = app(ShipmentService::class);
 
-    $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id])->assertFailed();
+    $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id])
+        ->expectsOutputToContain(__('apaczka::shipments.resolve.missing_option'))
+        ->assertFailed();
+    $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id, '--order-id' => '9001', '--not-sent' => true])
+        ->expectsOutputToContain(__('apaczka::shipments.resolve.one_option'))
+        ->assertFailed();
     $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id, '--not-sent' => true])->assertSuccessful();
     $failed = $shipment->fresh();
 
@@ -704,11 +709,32 @@ it('adopts the recorded order of an unstored send and never confirms it as not s
         ->and(SendRecovery::knownOrderId($shipment->fresh()))->toBe('9001');
 
     // Apaczka cannot be read now: the recorded id and waybill stand in.
-    $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id])->assertSuccessful();
+    $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id])
+        ->expectsOutputToContain(__('apaczka::shipments.resolve.adopted', ['shipment' => $shipment->id, 'order' => '9001']))
+        ->assertSuccessful();
     $adopted = $shipment->fresh();
 
     expect($adopted->external_id)->toBe('9001')
         ->and($adopted->tracking_number)->toBe('WB9001')
         ->and($adopted->meta)->not->toHaveKey('apaczka')
+        ->and(shipmentsTestSentOrders())->toBe([]);
+});
+
+it('keeps the resolve instruction when the recorded order cannot be read for an unexpected reason', function (): void {
+    shipmentsTestFake([ApaczkaTesting::url('order/9001/') => static fn () => throw new RuntimeException('Unexpected client failure')]);
+    $order = shipmentsTestOrder();
+    $shipment = Shipment::factory()->for($order)->create(['handler' => 'apaczka_21', 'external_id' => null, 'reference' => $order->uuid]);
+    SendRecovery::claimAttempt($shipment);
+    SendRecovery::recordSent($shipment, '9001', 'WB9001');
+    $this->travel(ShipmentService::STUCK_AFTER_MINUTES + 1)->minutes();
+
+    $retried = app(ShipmentService::class)->retry($shipment->fresh());
+    $stored = $retried->fresh();
+
+    expect($stored->status)->toBe(ShipmentStatus::Created)
+        ->and($stored->external_id)->toBeNull()
+        ->and($stored->active_key)->not->toBeNull()
+        ->and($stored->error)->toBe(__('apaczka::shipments.errors.outcome_unknown', ['shipment' => $stored->id]))
+        ->and(SendRecovery::knownOrderId($stored))->toBe('9001')
         ->and(shipmentsTestSentOrders())->toBe([]);
 });

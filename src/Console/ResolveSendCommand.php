@@ -51,7 +51,7 @@ final class ResolveSendCommand extends Command
         }
 
         if (!$notSent && $orderId === '' && SendRecovery::knownOrderId($shipment) === null) {
-            $this->error((string) __('apaczka::shipments.resolve.one_option'));
+            $this->error((string) __('apaczka::shipments.resolve.missing_option'));
 
             return self::FAILURE;
         }
@@ -69,7 +69,8 @@ final class ResolveSendCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info((string) __($notSent ? 'apaczka::shipments.resolve.not_sent' : 'apaczka::shipments.resolve.adopted', ['shipment' => $shipment->id, 'order' => $orderId]));
+        // adopt() stores the order on $shipment, also the recorded one taken without --order-id.
+        $this->info((string) __($notSent ? 'apaczka::shipments.resolve.not_sent' : 'apaczka::shipments.resolve.adopted', ['shipment' => $shipment->id, 'order' => (string) $shipment->external_id]));
 
         return self::SUCCESS;
     }
