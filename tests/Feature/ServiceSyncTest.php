@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Core45\Apaczka\Api\ApaczkaException;
+use Core45\Apaczka\Console\SyncServicesCommand;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
 use Core45\Apaczka\Models\ApaczkaService;
 use Core45\Apaczka\Services\ServiceSynchronizer;
@@ -74,4 +76,38 @@ it('forgets the registration cache after a sync', function (): void {
     app(ServiceSynchronizer::class)->sync();
 
     expect(Cache::has(HandlerRegistrar::CACHE_KEY))->toBeFalse();
+});
+
+it('refuses a response without a services list and changes nothing', function (): void {
+    fakeServiceStructure([['service_id' => '21', 'name' => 'DHL Krajowy', 'supplier' => 'DHL']]);
+    app(ServiceSynchronizer::class)->sync();
+    Cache::put(HandlerRegistrar::CACHE_KEY, [['kept' => true]], 3600);
+
+    Http::swap(new Factory);
+    Http::preventStrayRequests();
+    Http::fake([ApaczkaTesting::url('service_structure/') => Http::response(['status' => 200, 'message' => '', 'response' => ['options' => []]])]);
+
+    expect(fn () => app(ServiceSynchronizer::class)->sync())->toThrow(ApaczkaException::class)
+        ->and(ApaczkaService::query()->where('active', true)->count())->toBe(1)
+        ->and(Cache::has(HandlerRegistrar::CACHE_KEY))->toBeTrue();
+});
+
+it('deactivates nothing and keeps the cache when Apaczka returns zero services', function (): void {
+    fakeServiceStructure([['service_id' => '21', 'name' => 'DHL Krajowy', 'supplier' => 'DHL']]);
+    app(ServiceSynchronizer::class)->sync();
+    Cache::put(HandlerRegistrar::CACHE_KEY, [['kept' => true]], 3600);
+
+    fakeServiceStructure([]);
+
+    expect(fn () => app(ServiceSynchronizer::class)->sync())->toThrow(ApaczkaException::class, 'no services')
+        ->and(ApaczkaService::query()->where('active', true)->count())->toBe(1)
+        ->and(Cache::has(HandlerRegistrar::CACHE_KEY))->toBeTrue();
+});
+
+it('exits non-zero with a clear message when Apaczka returns zero services', function (): void {
+    fakeServiceStructure([]);
+
+    $this->artisan(SyncServicesCommand::NAME)
+        ->expectsOutputToContain('no services')
+        ->assertExitCode(1);
 });

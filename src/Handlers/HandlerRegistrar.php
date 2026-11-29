@@ -45,6 +45,8 @@ final class HandlerRegistrar
             $handler = new ApaczkaServiceHandler(ApaczkaServiceData::fromArray($row));
 
             if (preg_match(self::KEY_PATTERN, $handler->key()) !== 1) {
+                Log::warning('Apaczka service key is not a valid handler key; skipped.', ['key' => $handler->key()]);
+
                 continue;
             }
 

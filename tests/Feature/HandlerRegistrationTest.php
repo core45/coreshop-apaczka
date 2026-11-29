@@ -3,19 +3,21 @@
 declare(strict_types=1);
 
 use App\Models\Currency;
+use Core45\Apaczka\ApaczkaServiceProvider;
 use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
 use Core45\Apaczka\Models\ApaczkaService;
 use Core45\Shipping\ShippingHandlerRegistry;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 beforeEach(function (): void {
     Cache::forget(HandlerRegistrar::CACHE_KEY);
 });
 
-function makeService(string $id, string $name, array $attributes = []): ApaczkaService
+function makeApaczkaServiceRow(string $id, string $name, array $attributes = []): ApaczkaService
 {
     return ApaczkaService::query()->create([
         'service_id' => $id,
@@ -26,9 +28,9 @@ function makeService(string $id, string $name, array $attributes = []): ApaczkaS
 }
 
 it('registers one handler per active service as apaczka_{service_id}', function (): void {
-    makeService('21', 'DHL Krajowy');
-    makeService('30', 'InPost Paczkomat', ['door_to_point' => true, 'cod_capable' => true]);
-    makeService('40', 'Retired', ['active' => false]);
+    makeApaczkaServiceRow('21', 'DHL Krajowy');
+    makeApaczkaServiceRow('30', 'InPost Paczkomat', ['door_to_point' => true, 'cod_capable' => true]);
+    makeApaczkaServiceRow('40', 'Retired', ['active' => false]);
     $registry = new ShippingHandlerRegistry;
 
     $count = (new HandlerRegistrar)->register($registry);
@@ -43,7 +45,7 @@ it('registers one handler per active service as apaczka_{service_id}', function 
 });
 
 it('labels a handler with the Apaczka service name', function (): void {
-    makeService('21', 'DHL Krajowy');
+    makeApaczkaServiceRow('21', 'DHL Krajowy');
     $registry = new ShippingHandlerRegistry;
 
     (new HandlerRegistrar)->register($registry);
@@ -53,7 +55,7 @@ it('labels a handler with the Apaczka service name', function (): void {
 
 it('allows cash on delivery in PLN only', function (): void {
     config(['apaczka.cod.max_amount' => 400000]);
-    makeService('30', 'InPost Paczkomat', ['cod_capable' => true]);
+    makeApaczkaServiceRow('30', 'InPost Paczkomat', ['cod_capable' => true]);
     $registry = new ShippingHandlerRegistry;
     (new HandlerRegistrar)->register($registry);
 
@@ -67,6 +69,30 @@ it('registers nothing and boots when the apaczka_services table is missing', fun
     Schema::drop('apaczka_services');
 
     expect((new HandlerRegistrar)->register(new ShippingHandlerRegistry))->toBe(0);
+});
+
+it('registers handlers from synced services on boot and survives a missing table', function (): void {
+    makeApaczkaServiceRow('21', 'DHL Krajowy');
+    $provider = new ApaczkaServiceProvider(app());
+    $registry = app(ShippingHandlerRegistry::class);
+
+    $provider->boot();
+    expect($registry->has('apaczka_21'))->toBeTrue();
+
+    Schema::drop('apaczka_services');
+    Cache::forget(HandlerRegistrar::CACHE_KEY);
+    $provider->boot();
+
+    expect($registry->has('apaczka_21'))->toBeTrue();
+});
+
+it('skips and logs a service whose key is not a valid handler key', function (): void {
+    Log::spy();
+    makeApaczkaServiceRow('bad-id!', 'Broken');
+    $registry = new ShippingHandlerRegistry;
+
+    expect((new HandlerRegistrar)->register($registry))->toBe(0);
+    Log::shouldHaveReceived('warning')->once();
 });
 
 it('registers nothing when the database is unreachable', function (): void {
