@@ -11,10 +11,12 @@ use Core45\Apaczka\Console\ResolveSendCommand;
 use Core45\Apaczka\Console\SyncPointsCommand;
 use Core45\Apaczka\Console\SyncServicesCommand;
 use Core45\Apaczka\Console\UninstallCommand;
+use Core45\Apaczka\Doctor\ApaczkaDoctor;
 use Core45\Apaczka\Filament\ApaczkaPlugin;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
 use Core45\Apaczka\Livewire\ApaczkaPointPicker;
 use Core45\Apaczka\Pricing\ApaczkaPriceQuoter;
+use Core45\Shipping\Doctor\DoctorCheckProviders;
 use Core45\Shipping\ShippingHandlerRegistry;
 use Cron\CronExpression;
 use Filament\Panel;
@@ -61,6 +63,9 @@ final class ApaczkaServiceProvider extends ServiceProvider
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
             $this->scheduleCommands($schedule);
         });
+
+        // The apaczka.* doctor checks run even while no Apaczka handler is registered.
+        $this->app->make(DoctorCheckProviders::class)->add(ApaczkaDoctor::class);
 
         // Handlers are registered in boot(), never register(): see ShippingHandlerRegistry.
         (new HandlerRegistrar)->register($this->app->make(ShippingHandlerRegistry::class));
