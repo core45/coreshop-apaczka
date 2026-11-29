@@ -6,6 +6,7 @@ namespace Core45\Apaczka\Shipments;
 
 use Core45\Apaczka\Services\ApaczkaServiceData;
 use Core45\Apaczka\Settings\ApaczkaSettings;
+use Core45\Apaczka\Support\WebhookSecret;
 use Core45\Shipping\Pricing\Parcel;
 use Core45\Shipping\Pricing\ShippingPriceRequest;
 
@@ -54,6 +55,7 @@ final class OrderPayload
     /**
      * The order_send/ order of one shipment. The shop reference goes into comment, which
      * order/{id}/ echoes, so a lost call can be matched to its row later (SendRecovery).
+     * push_tracking_url points Apaczka's status pushes at this shop's webhook.
      *
      * @param  array<string, string>  $receiver  ReceiverAddress::fromOrder(), with foreign_address_id for a point
      * @param  list<Parcel>  $parcels  a null field takes the settings parcel
@@ -73,6 +75,7 @@ final class OrderPayload
         ?int $shipmentValue = null,
     ): array {
         $defaults = $settings->parcelDefaults();
+        $webhookToken = WebhookSecret::path();
 
         return array_filter([
             'service_id' => self::serviceId($service),
@@ -86,6 +89,7 @@ final class OrderPayload
             'comment' => $reference,
             'cod' => $cashOnDelivery,
             'shipment_value' => $shipmentValue,
+            'push_tracking_url' => $webhookToken === '' ? null : route('apaczka.webhook', $webhookToken),
         ], static fn (mixed $value): bool => $value !== null);
     }
 

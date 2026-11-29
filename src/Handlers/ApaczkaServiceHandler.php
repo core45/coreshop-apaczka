@@ -7,17 +7,23 @@ namespace Core45\Apaczka\Handlers;
 use App\Models\Currency;
 use App\Models\Order;
 use App\Models\Shipping;
+use Carbon\CarbonImmutable;
+use Core45\Apaczka\Api\ApaczkaClient;
+use Core45\Apaczka\Api\ApaczkaException;
 use Core45\Apaczka\Models\ApaczkaPoint;
 use Core45\Apaczka\Pricing\ApaczkaPriceQuoter;
 use Core45\Apaczka\Services\ApaczkaServiceData;
 use Core45\Apaczka\Settings\ApaczkaSettings;
 use Core45\Apaczka\Shipments\ApaczkaShipments;
+use Core45\Apaczka\Tracking\ApaczkaStatusMap;
 use Core45\Shipping\Contracts\Capabilities\CancelsShipments;
 use Core45\Shipping\Contracts\Capabilities\CreatesShipments;
 use Core45\Shipping\Contracts\Capabilities\ProvidesLabels;
 use Core45\Shipping\Contracts\Capabilities\QuotesShippingPrices;
+use Core45\Shipping\Contracts\Capabilities\TracksShipments;
 use Core45\Shipping\Contracts\ShippingHandler;
 use Core45\Shipping\DeliveryPoint;
+use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 use Core45\Shipping\Models\Shipment;
 use Core45\Shipping\Pricing\Parcel;
 use Core45\Shipping\Pricing\ShippingPriceQuote;
@@ -26,11 +32,14 @@ use Core45\Shipping\Shipments\Data\ShipmentCreationOptions;
 use Core45\Shipping\Shipments\Data\ShipmentLabel;
 use Core45\Shipping\Shipments\Data\ShipmentRequest;
 use Core45\Shipping\Shipments\Data\ShipmentResult;
+use Core45\Shipping\Shipments\Data\TrackingEvent;
+use Core45\Shipping\Shipments\Data\TrackingResult;
+use Throwable;
 
 /**
  * One shipping handler per Apaczka service: key apaczka_{service_id}.
  */
-final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesShipments, ProvidesLabels, QuotesShippingPrices, ShippingHandler
+final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesShipments, ProvidesLabels, QuotesShippingPrices, ShippingHandler, TracksShipments
 {
     public const string KEY_PREFIX = 'apaczka_';
 
@@ -42,6 +51,9 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
 
     /** Apaczka prices in PLN. */
     private const string QUOTE_CURRENCY = 'PLN';
+
+    /** A waybill goes into the tracking/{waybill}/ route, so only route-safe ones are used. */
+    private const string WAYBILL_PATTERN = '/^[A-Za-z0-9-]{1,64}\z/';
 
     public function __construct(private ApaczkaServiceData $service) {}
 
@@ -162,6 +174,63 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
     }
 
     /**
+     * tracking/{waybill}/ in production. The sandbox has no tracking/, and a shipment without a
+     * waybill yet has nothing to track there, so both read order/{id}/ instead: its one status
+     * becomes an event only when it differs from the stored carrier status (it has no time of
+     * its own), so repeated polls add no history.
+     *
+     * @throws ShipmentOperationFailed
+     */
+    public function track(Shipment $shipment): TrackingResult
+    {
+        $orderId = trim((string) $shipment->external_id);
+
+        if ($orderId === '') {
+            throw ShipmentOperationFailed::notInState('track');
+        }
+
+        if (!ApaczkaClient::isConfigured()) {
+            throw ShipmentOperationFailed::carrier(__('apaczka::messages.errors.not_configured'));
+        }
+
+        $waybill = trim((string) $shipment->tracking_number);
+        $client = app(ApaczkaClient::class);
+
+        try {
+            if (!config('apaczka.sandbox') && preg_match(self::WAYBILL_PATTERN, $waybill) === 1) {
+                return new TrackingResult(self::trackingEvents($client->tracking($waybill)));
+            }
+
+            $response = $client->order($orderId);
+        } catch (ApaczkaException $exception) {
+            throw ShipmentOperationFailed::carrier($exception->getMessage(), transient: $exception->outcomeUnknown());
+        }
+
+        $order = is_array($response['order'] ?? null) ? $response['order'] : $response;
+        $status = self::scalar($order['status'] ?? null);
+        $events = $status === null || $status === $shipment->carrier_status
+            ? []
+            : [new TrackingEvent($status, CarbonImmutable::now(), ApaczkaStatusMap::map($status), ['source' => 'order', 'status' => $status])];
+
+        return new TrackingResult($events, self::scalar($order['waybill_number'] ?? null));
+    }
+
+    /**
+     * config('apaczka.tracking_url') with {waybill} replaced, or null without one of them.
+     */
+    public function trackingUrl(Shipment $shipment): ?string
+    {
+        $template = config('apaczka.tracking_url');
+        $waybill = trim((string) $shipment->tracking_number);
+
+        if (!is_string($template) || !str_contains($template, '{waybill}') || $waybill === '') {
+            return null;
+        }
+
+        return str_replace('{waybill}', rawurlencode($waybill), $template);
+    }
+
+    /**
      * A domestic request for the first shipping row bound to this handler: a point service is
      * priced to one operating PL point of its type, a door service to the sender's own postcode
      * and city. Null when no row is bound, no such point is synced or the sender address is unset.
@@ -200,6 +269,49 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
     private static function shipments(): ApaczkaShipments
     {
         return app(ApaczkaShipments::class);
+    }
+
+    /**
+     * The events of a tracking/{waybill}/ answer; its times are ISO 8601 (UTC without an offset).
+     * An entry without a status or a readable time is skipped.
+     *
+     * @param  array<string, mixed>  $response
+     * @return list<TrackingEvent>
+     */
+    private static function trackingEvents(array $response): array
+    {
+        $events = [];
+
+        foreach (is_array($response['data'] ?? null) ? $response['data'] : [] as $entry) {
+            $status = is_array($entry) ? self::scalar($entry['status'] ?? null) : null;
+            $time = is_array($entry) ? self::scalar($entry['updated_at'] ?? null) : null;
+
+            if ($status === null || $time === null) {
+                continue;
+            }
+
+            try {
+                $occurredAt = CarbonImmutable::parse($time, 'UTC');
+            } catch (Throwable) {
+                continue;
+            }
+
+            $events[] = new TrackingEvent($status, $occurredAt, ApaczkaStatusMap::map($status), array_filter([
+                'source' => 'tracking',
+                'status' => $status,
+                'status_original' => self::scalar($entry['status_original'] ?? null),
+                'description' => self::scalar($entry['description'] ?? null),
+                'place' => self::scalar($entry['place'] ?? null),
+                'updated_at' => $time,
+            ], static fn (?string $value): bool => $value !== null));
+        }
+
+        return $events;
+    }
+
+    private static function scalar(mixed $value): ?string
+    {
+        return is_scalar($value) && !is_bool($value) && trim((string) $value) !== '' ? trim((string) $value) : null;
     }
 
     private function selfTestRequest(Shipping $row, string $postcode, string $city, ?string $pointCode): ShippingPriceRequest
