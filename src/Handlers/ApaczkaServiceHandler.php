@@ -7,6 +7,7 @@ namespace Core45\Apaczka\Handlers;
 use App\Models\Currency;
 use Core45\Apaczka\Models\ApaczkaPoint;
 use Core45\Apaczka\Services\ApaczkaServiceData;
+use Core45\Apaczka\Settings\ApaczkaSettings;
 use Core45\Shipping\Contracts\ShippingHandler;
 use Core45\Shipping\DeliveryPoint;
 
@@ -84,7 +85,7 @@ final readonly class ApaczkaServiceHandler implements ShippingHandler
     }
 
     /**
-     * PLN only; the ceiling is the config default until the settings page (C4) replaces it.
+     * PLN only; the ceiling is the settings page value for this service, else the config default.
      */
     public function maxCashOnDeliveryAmount(Currency $currency): ?int
     {
@@ -92,7 +93,7 @@ final readonly class ApaczkaServiceHandler implements ShippingHandler
             return null;
         }
 
-        return (int) config('apaczka.cod.max_amount');
+        return app(ApaczkaSettings::class)->codMaxAmount($this->service->serviceId);
     }
 
     public function diagnose(): array

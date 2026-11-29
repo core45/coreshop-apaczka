@@ -6,8 +6,10 @@ namespace Core45\Apaczka;
 
 use Core45\Apaczka\Console\SyncPointsCommand;
 use Core45\Apaczka\Console\SyncServicesCommand;
+use Core45\Apaczka\Filament\ApaczkaPlugin;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
 use Core45\Shipping\ShippingHandlerRegistry;
+use Filament\Panel;
 use Illuminate\Support\ServiceProvider;
 
 final class ApaczkaServiceProvider extends ServiceProvider
@@ -15,6 +17,14 @@ final class ApaczkaServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/apaczka.php', 'apaczka');
+
+        // register(), not boot(): Filament builds its panels during FilamentServiceProvider::boot(),
+        // so the callback must exist before any provider boots (same as coreshop-inpost).
+        Panel::configureUsing(static function (Panel $panel): void {
+            if ($panel->getId() === config('apaczka.filament.panel_id', 'admin')) {
+                $panel->plugin(ApaczkaPlugin::make());
+            }
+        });
     }
 
     public function boot(): void
