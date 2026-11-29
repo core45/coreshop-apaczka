@@ -14,10 +14,17 @@ use App\Models\Currency;
  * the same source the markup page labels markup_fixed with (ApaczkaShippingRowsPage), and the
  * same row the host CurrencyService::getMainCurrency() reads. CurrencyService itself is not used:
  * it does not exist outside the Coreshop host (standalone package tests).
+ *
+ * The main currency row is read once per instance; the scoped ApaczkaPriceQuoter holds one
+ * instance per request, so several quotes in one checkout render share one lookup.
  */
 final class PlnToMainCurrency
 {
     private const string PLN = 'PLN';
+
+    private bool $mainLoaded = false;
+
+    private ?Currency $main = null;
 
     /**
      * @return int|null minor units of the main currency; null when PLN has no row or no rate above 0,
@@ -53,6 +60,11 @@ final class PlnToMainCurrency
 
     private function mainCurrency(): ?Currency
     {
-        return Currency::query()->where('main_currency', true)->first();
+        if (!$this->mainLoaded) {
+            $this->main = Currency::query()->where('main_currency', true)->first();
+            $this->mainLoaded = true;
+        }
+
+        return $this->main;
     }
 }

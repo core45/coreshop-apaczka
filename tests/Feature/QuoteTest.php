@@ -21,6 +21,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 beforeEach(function (): void {
     ApaczkaTesting::configure();
@@ -217,6 +218,66 @@ it('prices in money.defaultCurrency only when it is PLN while no currency is mai
     expect($inEuro)->toBeNull()
         ->and($inPln?->grossAmount)->toBe(1230)
         ->and($inPln?->currency)->toBe('PLN');
+});
+
+it('falls back instead of throwing when the request cannot be encoded', function (): void {
+    Log::spy();
+    $handler = quoteTestHandler();
+    $row = quoteTestRow($handler);
+    Http::fake([ApaczkaTesting::url('order_valuation/') => quoteTestPrice('21', 1230)]);
+    $request = new ShippingPriceRequest($row->id, 'PL', '30-415', "Krak\xC3\x28w", null, [new Parcel(1000, 100, 100, 100)], 10000, 'PLN');
+
+    expect($handler->quoteShipping($request))->toBeNull();
+    Http::assertNothingSent();
+    Log::shouldHaveReceived('info')->once()->withArgs(fn (string $message, array $context): bool => $context === ['service_id' => '21', 'reason' => 'error', 'exception' => JsonException::class]);
+});
+
+it('logs one info line per fallback without the Apaczka message', function (): void {
+    Log::spy();
+    config(['apaczka.quote.breaker_seconds' => 0]);
+    $handler = quoteTestHandler();
+    $row = quoteTestRow($handler);
+    $answers = [
+        fn () => Http::response(['status' => 400, 'message' => 'Secret route detail', 'response' => null]),
+        fn () => throw new ConnectionException('cURL error 28: Operation timed out'),
+        fn () => quoteTestPrice('21', 1230),
+    ];
+    Http::fake(function () use (&$answers) {
+        return array_shift($answers)();
+    });
+
+    $handler->quoteShipping(quoteTestRequest($row));
+    $handler->quoteShipping(quoteTestRequest($row));
+    Currency::query()->where('code', 'PLN')->update(['main_currency' => false, 'exchange_rate' => 0]);
+    Currency::query()->create(['code' => 'EUR', 'symbol' => '€', 'main_currency' => true, 'active' => true, 'exchange_rate' => 1.0, 'iso4217_code' => 978]);
+    app()->forgetScopedInstances();
+    $handler->quoteShipping(quoteTestRequest($row));
+
+    $contexts = [];
+    Log::shouldHaveReceived('info')->times(3)->withArgs(function (string $message, array $context) use (&$contexts): bool {
+        $contexts[] = $context;
+
+        return !str_contains($message, 'Secret route detail');
+    });
+    expect($contexts)->toBe([
+        ['service_id' => '21', 'reason' => 'refused', 'status' => 400],
+        ['service_id' => '21', 'reason' => 'unknown_outcome', 'status' => 0],
+        ['service_id' => '21', 'reason' => 'conversion_failed'],
+    ]);
+});
+
+it('never opens the checkout breaker for a self-test request', function (): void {
+    quoteTestSettings(['apaczka.sender_postal_code' => '00-001', 'apaczka.sender_city' => 'Warszawa']);
+    $handler = quoteTestHandler();
+    $row = quoteTestRow($handler);
+    Http::fake([ApaczkaTesting::url('order_valuation/') => Http::failedConnection('cURL error 28: Operation timed out')]);
+
+    $selfTest = $handler->quoteShipping($handler->quoteSelfTestRequest());
+    $regular = $handler->quoteShipping(quoteTestRequest($row));
+
+    expect($selfTest)->toBeNull()
+        ->and($regular)->toBeNull();
+    Http::assertSentCount(2);
 });
 
 it('opens the breaker after one timeout', function (): void {

@@ -15,6 +15,7 @@ use Core45\Shipping\Pricing\ShippingPriceQuote;
 use Core45\Shipping\Pricing\ShippingPriceRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Live Apaczka prices for checkout, bounded so a hanging Apaczka never stalls the page:
@@ -24,7 +25,9 @@ use Illuminate\Support\Facades\Log;
  *   waiting on Apaczka. The container binds this class scoped, so the budget resets with each
  *   request or job.
  *
- * Self-test requests (the doctor) skip both. Null always means "use the zone rate".
+ * Self-test requests (the doctor) skip both and never open the breaker. Null always means "use
+ * the zone rate": quote() never throws, so a bad request or a cache outage cannot break the
+ * checkout render. Each fallback logs one info line with a reason, never Apaczka's message.
  */
 final class ApaczkaPriceQuoter
 {
@@ -41,6 +44,17 @@ final class ApaczkaPriceQuoter
 
     public function quote(ApaczkaServiceData $service, ShippingPriceRequest $request): ?ShippingPriceQuote
     {
+        try {
+            return $this->quoteOrFallBack($service, $request);
+        } catch (Throwable $exception) {
+            self::logFallback($service, 'error', ['exception' => $exception::class]);
+
+            return null;
+        }
+    }
+
+    private function quoteOrFallBack(ApaczkaServiceData $service, ShippingPriceRequest $request): ?ShippingPriceQuote
+    {
         $timeout = $request->selfTest ? $this->quoteTimeout() : $this->budgetedTimeout();
 
         if ($timeout === null) {
@@ -52,7 +66,10 @@ final class ApaczkaPriceQuoter
         try {
             $response = $this->client->valuation(OrderPayload::forQuote($service, $request, $this->settings), $timeout);
         } catch (ApaczkaException $exception) {
-            if ($exception->outcomeUnknown()) {
+            $unknown = $exception->outcomeUnknown();
+            self::logFallback($service, $unknown ? 'unknown_outcome' : 'refused', ['status' => $exception->getCode()]);
+
+            if ($unknown && !$request->selfTest) {
                 $this->openBreaker();
             }
 
@@ -64,9 +81,18 @@ final class ApaczkaPriceQuoter
         }
 
         $gross = self::grossPrice($response, $service->serviceId);
-        $main = $gross === null ? null : $this->currency->convert($gross);
+
+        if ($gross === null) {
+            self::logFallback($service, 'no_price');
+
+            return null;
+        }
+
+        $main = $this->currency->convert($gross);
 
         if ($main === null) {
+            self::logFallback($service, 'conversion_failed');
+
             return null;
         }
 
@@ -122,6 +148,14 @@ final class ApaczkaPriceQuoter
 
         Cache::put(self::BREAKER_KEY, now()->addSeconds($seconds)->getTimestamp(), $seconds);
         Log::warning('Apaczka did not answer a price quote; live prices are paused and zone rates apply.', ['seconds' => $seconds]);
+    }
+
+    /**
+     * @param  array<string, int|string>  $context  never Apaczka's message or request data
+     */
+    private static function logFallback(ApaczkaServiceData $service, string $reason, array $context = []): void
+    {
+        Log::info('Apaczka price quote fell back to the zone rate.', ['service_id' => $service->serviceId, 'reason' => $reason, ...$context]);
     }
 
     /**

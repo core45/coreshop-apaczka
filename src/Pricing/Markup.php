@@ -6,7 +6,7 @@ namespace Core45\Apaczka\Pricing;
 
 /**
  * The customer price of one Apaczka shipment: gross x (1 + percent / 100), rounded up to a whole
- * minor unit, plus the fixed markup once per shipment.
+ * minor unit, plus the fixed markup once per shipment. Never below 0.
  */
 final class Markup
 {
@@ -19,6 +19,6 @@ final class Markup
     {
         $basisPoints = (int) round((float) $percent * 100);
 
-        return intdiv($gross * (10000 + $basisPoints) + 9999, 10000) + $fixed;
+        return max(0, intdiv($gross * (10000 + $basisPoints) + 9999, 10000) + $fixed);
     }
 }

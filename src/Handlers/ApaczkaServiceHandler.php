@@ -30,6 +30,9 @@ final readonly class ApaczkaServiceHandler implements QuotesShippingPrices, Ship
 
     private const string SELF_TEST_COUNTRY = 'PL';
 
+    /** Apaczka prices in PLN. */
+    private const string QUOTE_CURRENCY = 'PLN';
+
     public function __construct(private ApaczkaServiceData $service) {}
 
     public function key(): string
@@ -161,7 +164,7 @@ final readonly class ApaczkaServiceHandler implements QuotesShippingPrices, Ship
             pointCode: $pointCode,
             parcels: [new Parcel(null, null, null, null)],
             goodsValue: 0,
-            currency: self::COD_CURRENCY,
+            currency: self::QUOTE_CURRENCY,
             selfTest: true,
         );
     }

@@ -11,4 +11,6 @@ it('applies the percent first, rounds up to a whole minor unit, then adds the fi
     'percent with decimals' => [1000, '10.50', 0, 1105],
     'percent rounded up' => [999, '12.34', 0, 1123],
     'fixed only' => [1000, '0', 250, 1250],
+    'minus 100 percent' => [1000, '-100', 0, 0],
+    'below minus 100 percent is clamped to 0' => [1000, '-150', 0, 0],
 ]);
