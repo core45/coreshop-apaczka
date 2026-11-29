@@ -72,6 +72,7 @@ final class InstallCommand extends Command
         if (ApaczkaService::query()->doesntExist()) {
             if ($dryRun) {
                 $this->warn('No Apaczka services are stored yet: run `php artisan apaczka:install` without --dry-run, or `apaczka:sync-services`, first.');
+                $this->listShippingRows();
 
                 return self::SUCCESS;
             }
@@ -93,8 +94,10 @@ final class InstallCommand extends Command
             return self::FAILURE;
         }
 
-        if (!$dryRun) {
-            $this->recordStructuredColumns();
+        $missingColumns = $this->missingStructuredColumns();
+
+        if ($missingColumns !== []) {
+            $this->warn($this->missingColumnsMessage($missingColumns));
         }
 
         if (!$binding) {
@@ -103,9 +106,21 @@ final class InstallCommand extends Command
             return self::SUCCESS;
         }
 
-        return $create
+        if ($missingColumns !== []) {
+            $this->error('Refusing to bind or create a row until the structured address columns exist (see above).');
+
+            return self::FAILURE;
+        }
+
+        $result = $create
             ? $this->bindNew((string) $serviceId, $dryRun)
             : $this->bindExisting((int) $shippingId, (string) $serviceId, $dryRun, (bool) $this->option('force'));
+
+        if ($result === self::SUCCESS && !$dryRun) {
+            $this->recordStructuredColumns();
+        }
+
+        return $result;
     }
 
     private function schemaIsReady(): bool
@@ -204,12 +219,6 @@ final class InstallCommand extends Command
      */
     private function recordStructuredColumns(): void
     {
-        if (!Schema::hasColumns('orders', self::STRUCTURED_COLUMNS)) {
-            $this->warn('The orders table has no structured address columns (shipping_street, shipping_postal_code, shipping_city). Run php artisan migrate, then this command again.');
-
-            return;
-        }
-
         if (SystemSetting::query()->where('key', self::STRUCTURED_COLUMNS_SEEN_KEY)->exists()) {
             return;
         }
@@ -221,6 +230,27 @@ final class InstallCommand extends Command
             'description' => 'Written by apaczka:install (core45/coreshop-apaczka).',
         ]);
         Cache::forget('system-settings');
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function missingStructuredColumns(): array
+    {
+        return array_values(array_filter(
+            self::STRUCTURED_COLUMNS,
+            static fn (string $column): bool => !Schema::hasColumn('orders', $column),
+        ));
+    }
+
+    /**
+     * @param  list<string>  $missing
+     */
+    private function missingColumnsMessage(array $missing): string
+    {
+        return 'The orders table lacks '.implode(', ', $missing).'. These columns belong to the host shop, not to this package. '
+            .'Follow the "## Structured alternative address" section (Detect, then Convert) of packages/coreshop-shipping-core/INSTALL.md '
+            .'and the same section of packages/coreshop-apaczka/INSTALL.md, then run this command again. Nothing was written.';
     }
 
     private function bindExisting(int $shippingId, string $serviceId, bool $dryRun, bool $force): int
@@ -236,6 +266,12 @@ final class InstallCommand extends Command
 
         if ($row === null) {
             $this->error("shippings row {$shippingId} does not exist. Pick an id from the table above.");
+
+            return self::FAILURE;
+        }
+
+        if ($row->handler !== null && $row->handler !== $key && !$force && str_starts_with((string) $row->handler, ApaczkaServiceHandler::KEY_PREFIX)) {
+            $this->error("shippings row {$shippingId} is already bound to the Apaczka '{$row->handler}' handler. Run again with --force to move it to '{$key}', or pick another row.");
 
             return self::FAILURE;
         }

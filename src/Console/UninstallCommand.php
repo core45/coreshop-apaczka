@@ -74,6 +74,10 @@ final class UninstallCommand extends Command
             app(ShippingRateResolver::class)->forgetCache();
         }
 
+        foreach (DB::table('shippings')->whereIn('id', $bound)->where('active', true)->orderBy('id')->pluck('id') as $activeId) {
+            $this->warn("shippings row {$activeId} stays active as an ordinary zone-priced method: deactivate it in the admin panel if it should not be offered.");
+        }
+
         $this->info("[done] Cleared the handler of shippings row(s) {$ids} and deleted their markup rows.");
         $this->line('Kept: all Apaczka tables and shipments. The rows are ordinary zone-priced methods again; deactivate them in the admin panel if they should not be offered.');
 

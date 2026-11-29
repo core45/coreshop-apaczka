@@ -8,6 +8,7 @@ use Core45\Apaczka\Models\ApaczkaShippingRow;
 use Core45\Apaczka\Tests\Support\ApaczkaTesting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 
 beforeEach(function (): void {
     ApaczkaTesting::configure();
@@ -65,6 +66,17 @@ it('tells the owner to sync first on --dry-run with no services', function (): v
         ->expectsOutputToContain('run `php artisan apaczka:install` without --dry-run, or `apaczka:sync-services`, first')
         ->assertSuccessful();
 
+    Http::assertNothingSent();
+});
+
+it('lists the shipping rows on --dry-run even when the services table is empty', function (): void {
+    $row = Shipping::factory()->withName('Courier row')->withHandler('inpost_locker')->create();
+
+    $this->artisan('apaczka:install', ['--dry-run' => true])
+        ->expectsOutputToContain('Courier row')
+        ->assertSuccessful();
+
+    expect($row->id)->toBeInt();
     Http::assertNothingSent();
 });
 
@@ -136,6 +148,57 @@ it('refuses an unknown shippings row', function (): void {
     installService('41');
 
     $this->artisan('apaczka:install', ['--shipping-id' => 987654, '--service' => '41'])->assertFailed();
+});
+
+it('refuses to bind or create when a structured address column is missing', function (): void {
+    installService('41');
+    $row = Shipping::factory()->create();
+    Schema::dropColumns('orders', ['shipping_city']);
+
+    $this->artisan('apaczka:install', ['--shipping-id' => $row->id, '--service' => '41'])
+        ->expectsOutputToContain('## Structured alternative address')
+        ->assertFailed();
+    $this->artisan('apaczka:install', ['--create' => true, '--service' => '41'])->assertFailed();
+
+    // Listing still works and prints the same warning.
+    $this->artisan('apaczka:install')->expectsOutputToContain('shipping_city')->assertSuccessful();
+
+    expect(Shipping::query()->findOrFail($row->id)->handler)->toBeNull()
+        ->and(Shipping::query()->where('handler', 'apaczka_41')->exists())->toBeFalse()
+        ->and(ApaczkaShippingRow::query()->count())->toBe(0)
+        ->and(DB::table('system_settings')->where('key', 'apaczka.structured_columns_seen_at')->exists())->toBeFalse();
+});
+
+it('does not rewrite the structured columns timestamp on a second run', function (): void {
+    installService('41');
+    $row = Shipping::factory()->create();
+
+    $this->artisan('apaczka:install', ['--shipping-id' => $row->id, '--service' => '41'])->assertSuccessful();
+    $first = DB::table('system_settings')->where('key', 'apaczka.structured_columns_seen_at')->value('value');
+
+    $this->travel(2)->hours();
+    $this->artisan('apaczka:install', ['--shipping-id' => $row->id, '--service' => '41'])->assertSuccessful();
+
+    expect(DB::table('system_settings')->where('key', 'apaczka.structured_columns_seen_at')->value('value'))->toBe($first);
+});
+
+it('says to use --force when re-binding an Apaczka row to another service', function (): void {
+    installService('41');
+    installService('42');
+    $row = Shipping::factory()->withHandler('apaczka_42')->create();
+
+    $this->artisan('apaczka:install', ['--shipping-id' => $row->id, '--service' => '41'])
+        ->expectsOutputToContain("already bound to the Apaczka 'apaczka_42' handler")
+        ->assertFailed();
+});
+
+it('does not record the timestamp when the bind is refused', function (): void {
+    installService('41');
+    $row = Shipping::factory()->create();
+
+    $this->artisan('apaczka:install', ['--shipping-id' => $row->id, '--service' => '999'])->assertFailed();
+
+    expect(DB::table('system_settings')->where('key', 'apaczka.structured_columns_seen_at')->exists())->toBeFalse();
 });
 
 it('warns when the bound row has no zone rate', function (): void {

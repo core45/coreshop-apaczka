@@ -27,6 +27,14 @@ it('unbinds a row and keeps its shipments', function (): void {
         ->and(DB::getSchemaBuilder()->hasTable('shipments'))->toBeTrue();
 });
 
+it('warns per unbound row that it stays active', function (): void {
+    $row = Shipping::factory()->withHandler('apaczka_41')->create();
+
+    $this->artisan('apaczka:uninstall')
+        ->expectsOutputToContain("shippings row {$row->id} stays active")
+        ->assertSuccessful();
+});
+
 it('unbinds every Apaczka row without --shipping-id', function (): void {
     $a = Shipping::factory()->withHandler('apaczka_41')->create();
     $b = Shipping::factory()->withHandler('apaczka_42')->create();
