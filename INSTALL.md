@@ -34,7 +34,14 @@ echo "exit=$?"
 ```
 
 Expect: one JSON object `{"ok": ..., "checks": [...]}` and then `exit=0` or `exit=1`.
-If `"ok": true` and `exit=0`: the shop is already installed. Stop. Report "already installed".
+Exit 0 alone does **not** mean Apaczka is installed: a shop that already passes doctor with another carrier (InPost) exits 0 with no `apaczka.*` check at all. Check both:
+
+```bash
+php artisan shipping:doctor --json | jq -e '.ok and ([.checks[].id | select(startswith("apaczka."))] | length > 0)'
+```
+
+If it prints `true`: Apaczka is already installed. Stop. Report "already installed".
+If it prints `false` because no `apaczka.*` id is listed: the package is not installed or not loaded. Go to Composer.
 If the command is not found (`There are no commands defined in the "shipping" namespace`): go to Composer.
 
 Each check in `checks` has: `id`, `passed`, `severity` (`error` or `warning`), `message`, `file`, `anchor`, `fix`, `install_section`.
@@ -386,10 +393,11 @@ Doctor id `apaczka.privacy` (warning) says "The privacy policy must name Apaczka
 ```bash
 php artisan shipping:doctor
 echo "exit=$?"
-php artisan test --compact --filter=Apaczka
 ```
 
-Expect: doctor ends with `N checks: N passed, N warnings, 0 errors. OK` and `exit=0`. Warnings that may stay when the owner chose so: `apaczka.cod_limit_default`, `apaczka.privacy` (until the owner confirms), `apaczka.points_shrunk` (until the next sync). The package tests run in the host suite on in-memory SQLite and never call Apaczka. If a test fails, fix the host code, not the test. Do not run the full suite; ask the owner to run it.
+Expect: doctor ends with `N checks: N passed, N warnings, 0 errors. OK` and `exit=0`. Warnings that may stay when the owner chose so: `apaczka.cod_limit_default`, `apaczka.privacy` (until the owner confirms), `apaczka.points_shrunk` (until the next sync).
+
+The package tests: in the monorepo this package was built in, `php artisan test --compact packages/coreshop-apaczka/tests` (they run in the host suite on in-memory SQLite and never call Apaczka). In another shop the package tests live in `vendor/core45/coreshop-apaczka/tests` and are not part of the host suite, so `--filter=Apaczka` can match zero tests: "No tests found" is neither a pass nor a failure. There, doctor exit 0 is the gate, plus the host's own structured-address test (Structured alternative address, Accept). If a test fails, fix the host code, not the test. Do not run the full suite; ask the owner to run it.
 
 Report to the owner: the rows you bound or created (id, name, service) and whether they are active and have a zone rate; whether the structured address was already there or converted; which of credentials, settings, webhook and schedule are done or waiting for the owner; the warnings that remain; the privacy note.
 

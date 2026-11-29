@@ -202,6 +202,35 @@ it('fails the structured address check for an alternative order written after th
         ->and($check->installSection)->toBe('Structured alternative address');
 });
 
+it('finds a free-text alternative order buried under more than 200 ordinary orders', function (bool $conversionRecorded): void {
+    if ($conversionRecorded) {
+        SystemSetting::query()->create(['key' => 'apaczka.structured_columns_seen_at', 'name' => 'Apaczka: structured columns seen at', 'value' => now()->subDay()->toIso8601String()]);
+    }
+
+    // An empty street counts the same as a null one.
+    $freeText = apaczkaDoctorOrder(alternative: true, street: '');
+    $country = Country::query()->where('short_code', 'PL')->firstOrFail();
+    Order::factory()->count(205)->create(['country_id' => $country->id, 'shipping_street' => null, 'data' => ['customer_name' => 'Own address']]);
+
+    $check = apaczkaDoctorCheck('apaczka.host.structured_address');
+
+    expect($check->passed)->toBeFalse()
+        ->and($check->message)->toContain(": {$freeText->id}.");
+})->with([
+    'conversion time recorded' => [true],
+    'no conversion time recorded' => [false],
+]);
+
+it('names every orphaned row in the re-bind fix', function (): void {
+    $first = Shipping::factory()->withHandler('apaczka_21')->create();
+    $second = Shipping::factory()->withHandler('apaczka_22')->create();
+
+    $check = apaczkaDoctorCheck('apaczka.bound_service_missing');
+
+    expect($check->fix)->toContain("--shipping-id={$first->id} --service=ID --force")
+        ->toContain("--shipping-id={$second->id} --service=ID --force");
+});
+
 it('reads the latest alternative orders while no conversion time is recorded', function (): void {
     $freeText = apaczkaDoctorOrder(alternative: true, street: null, createdAt: now()->subDays(3));
 

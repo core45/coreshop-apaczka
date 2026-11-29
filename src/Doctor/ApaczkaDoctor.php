@@ -26,6 +26,7 @@ use Core45\Shipping\OnDeliveryPaymentMap;
 use Core45\Shipping\ShippingHandlerRegistry;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -63,9 +64,6 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
     private const int API_TIMEOUT_SECONDS = 5;
 
     private const int FRESH_HOURS = 48;
-
-    /** How many orders the structured address check reads at most. */
-    private const int ORDER_SCAN_LIMIT = 200;
 
     /** Without a recorded conversion time: how many recent alternative-address orders are read. */
     private const int RECENT_ALTERNATIVE_ORDERS = 50;
@@ -254,7 +252,7 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
             $parts[] = "shippings row {$id} ('{$key}')";
         }
 
-        $firstId = array_key_first($orphans);
+        $commands = array_map(static fn (int $id): string => "php artisan apaczka:install --shipping-id={$id} --service=ID --force", array_keys($orphans));
 
         return new DoctorCheck(
             id: 'apaczka.bound_service_missing',
@@ -263,7 +261,7 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
             message: $orphans === []
                 ? 'Every Apaczka-bound shipping row uses an active service of this account.'
                 : self::listed($parts).' is bound to a service that is not an active service of this Apaczka account (removed from the account, Allegro-only, or the ids changed with a sandbox and production switch). It has no handler, so customers are not offered it.',
-            fix: $firstId === null ? null : 'Re-bind the row: run '.self::REBIND.", pick an active service id, then php artisan apaczka:install --shipping-id={$firstId} --service=ID --force (--force because the row still holds the old Apaczka key).",
+            fix: $orphans === [] ? null : 'Re-bind every listed row: run '.self::REBIND.', ask the owner which active service replaces each, then '.implode('; ', $commands).' (--force because each row still holds its old Apaczka key).',
             installSection: self::SECTION_BIND,
         );
     }
@@ -290,7 +288,8 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
      */
     private function rowZoneRateCheck(array $boundRows): DoctorCheck
     {
-        $withRate = $boundRows === [] || !Schema::hasTable('shipping_zone_rates')
+        $tableExists = Schema::hasTable('shipping_zone_rates');
+        $withRate = $boundRows === [] || !$tableExists
             ? []
             : DB::table('shipping_zone_rates')->whereIn('shipping_id', array_keys($boundRows))->distinct()->pluck('shipping_id')->map(static fn (mixed $id): int => (int) $id)->all();
         $missing = array_values(array_diff(array_keys($boundRows), $withRate));
@@ -299,10 +298,16 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
             id: 'apaczka.row_zone_rate',
             passed: $missing === [],
             severity: DoctorSeverity::Warning,
-            message: $missing === []
-                ? 'Every Apaczka-bound shipping row has a zone rate.'
-                : 'Apaczka-bound shippings row(s) without a zone rate, so customers never see them: '.implode(', ', $missing).'. The zone rate is the gate and the fallback price.',
-            fix: $missing === [] ? null : 'Ask the owner to add a zone rate (the fallback price) for each listed row in the admin panel.',
+            message: match (true) {
+                $missing === [] => 'Every Apaczka-bound shipping row has a zone rate.',
+                !$tableExists => 'The shipping_zone_rates table does not exist, so no Apaczka-bound row ('.implode(', ', $missing).') can have a zone rate and customers never see them.',
+                default => 'Apaczka-bound shippings row(s) without a zone rate, so customers never see them: '.implode(', ', $missing).'. The zone rate is the gate and the fallback price.',
+            },
+            fix: match (true) {
+                $missing === [] => null,
+                !$tableExists => 'This host has no shipping zones table: run php artisan migrate --pretend to check for a pending host migration, else stop and ask the owner.',
+                default => 'Ask the owner to add a zone rate (the fallback price) for each listed row in the admin panel.',
+            },
             installSection: self::SECTION_BIND,
         );
     }
@@ -479,8 +484,9 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
     /**
      * The host must store the alternative address in the three order columns. Fails while a
      * column is missing, and while orders with an alternative address are still written without
-     * shipping_street: those created since apaczka:install recorded the conversion time, or, when
-     * that time is not recorded, the latest RECENT_ALTERNATIVE_ORDERS of them.
+     * shipping_street: every one created since apaczka:install recorded the conversion time, or, when
+     * that time is not recorded, those among the latest RECENT_ALTERNATIVE_ORDERS of them. The
+     * alternative flag is filtered in SQL (a JSON boolean, compiled per driver by Laravel).
      */
     private function structuredAddressCheck(): DoctorCheck
     {
@@ -502,19 +508,22 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
         }
 
         $since = $this->conversionTime();
-        $query = DB::table('orders')->orderByDesc('id')->limit(self::ORDER_SCAN_LIMIT);
+        $alternative = DB::table('orders')->where('data->shipping_destination->is_alternative', true);
 
         if ($since instanceof CarbonImmutable) {
-            $query->whereNull('shipping_street')->where('created_at', '>=', $since);
+            // Every alternative-address order since the conversion, however many ordinary orders follow.
+            $withoutStreet = $alternative->where('created_at', '>=', $since)
+                ->where(static fn (Builder $query): Builder => $query->whereNull('shipping_street')->orWhereRaw("trim(shipping_street) = ''"));
+            $freeTextCount = (clone $withoutStreet)->count();
+            $freeText = $withoutStreet->orderByDesc('id')->limit(self::MAX_LISTED)->pluck('id')->map(static fn (mixed $id): int => (int) $id)->all();
+        } else {
+            $freeText = $alternative->orderByDesc('id')->limit(self::RECENT_ALTERNATIVE_ORDERS)->get(['id', 'shipping_street'])
+                ->filter(static fn (object $order): bool => trim((string) $order->shipping_street) === '')
+                ->map(static fn (object $order): int => (int) $order->id)
+                ->values()
+                ->all();
+            $freeTextCount = count($freeText);
         }
-
-        $freeText = $query->get(['id', 'shipping_street', 'data'])
-            ->filter(static fn (object $order): bool => self::isAlternative($order->data))
-            ->when(!$since instanceof CarbonImmutable, static fn (Collection $orders): Collection => $orders->take(self::RECENT_ALTERNATIVE_ORDERS))
-            ->filter(static fn (object $order): bool => trim((string) $order->shipping_street) === '')
-            ->map(static fn (object $order): int => (int) $order->id)
-            ->values()
-            ->all();
 
         $scope = $since instanceof CarbonImmutable
             ? 'since apaczka:install recorded the conversion ('.$since->toIso8601String().')'
@@ -526,7 +535,7 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
             severity: DoctorSeverity::Error,
             message: $freeText === []
                 ? 'The orders table has the structured alternative address columns and new alternative-address orders fill them.'
-                : 'Orders with an alternative address but no shipping_street '.$scope.': '.self::listed(array_values(array_map(strval(...), $freeText))).'. The host still writes the address as free text.',
+                : 'Orders with an alternative address but no shipping_street '.$scope.': '.self::listed(array_values(array_map(strval(...), $freeText)), $freeTextCount).'. The host still writes the address as free text.',
             file: $freeText === [] ? null : 'app/Services/Checkout/OrderCreator.php',
             anchor: $freeText === [] ? null : 'alternative_address',
             fix: $freeText === [] ? null : ($since instanceof CarbonImmutable
@@ -605,20 +614,14 @@ final readonly class ApaczkaDoctor implements ProvidesDoctorChecks
         return $service->door_to_point || $service->point_to_point;
     }
 
-    private static function isAlternative(mixed $data): bool
-    {
-        $decoded = is_string($data) ? json_decode($data, true) : $data;
-
-        return is_array($decoded) && ($decoded['shipping_destination']['is_alternative'] ?? false) === true;
-    }
-
     /**
      * @param  list<string>  $items
+     * @param  int|null  $total  How many there are in all, when $items holds only the first ones.
      */
-    private static function listed(array $items): string
+    private static function listed(array $items, ?int $total = null): string
     {
         $shown = array_slice($items, 0, self::MAX_LISTED);
-        $more = count($items) - count($shown);
+        $more = ($total ?? count($items)) - count($shown);
 
         return implode(', ', $shown).($more > 0 ? " and {$more} more" : '');
     }

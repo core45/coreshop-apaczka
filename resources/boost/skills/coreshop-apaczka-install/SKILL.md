@@ -33,7 +33,7 @@ php artisan db:table orders | grep -E "shipping_(street|postal_code|city)"
 
 ## Loop
 
-1. `php artisan shipping:doctor --json`. Exit 0 means already installed: stop.
+1. `php artisan shipping:doctor --json | jq -e '.ok and ([.checks[].id | select(startswith("apaczka."))] | length > 0)'`. `true` means already installed: stop. Exit 0 with no `apaczka.*` id (another carrier passes) is **not** installed: run Step 0, then Composer.
 2. Take the first failed check with severity `error`. Open the INSTALL.md section its `install_section` names (`core.*` and `host.*` ids: `vendor/core45/coreshop-shipping-core/INSTALL.md`). Do that section only.
 3. Run doctor again. Same failed id twice: stop and ask the owner. One exception: `apaczka.host.structured_address` naming only orders placed before the conversion, while no row is bound yet: go on to Bind the row (`apaczka:install` records the conversion time).
 
@@ -46,4 +46,4 @@ Order of a fresh install: Structured alternative address Detect (Step 0), Compos
 - `--force` only re-binds a row whose service is gone (`apaczka.bound_service_missing`) or when the owner asked.
 - Never invent, print or log `APACZKA_APP_SECRET` or the webhook URL. Ask the owner; write the credentials to `.env` only.
 - Markup, zone rates, COD limits and the sender address are the owner's business values: ask, never pick them.
-- Done: `php artisan shipping:doctor` exits 0 and `php artisan test --compact --filter=Apaczka` is green. Tell the owner the privacy policy must name Apaczka (Alsendo) as a processor.
+- Done: `php artisan shipping:doctor` exits 0 with at least one `apaczka.*` check listed, and the package tests are green (`php artisan test --compact packages/coreshop-apaczka/tests` in the monorepo; in another shop they live in `vendor/` and `--filter=Apaczka` may find none, so doctor is the gate, see INSTALL.md Verify). Tell the owner the privacy policy must name Apaczka (Alsendo) as a processor.
