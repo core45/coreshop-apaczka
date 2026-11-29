@@ -67,23 +67,25 @@ final class ApaczkaServiceProvider extends ServiceProvider
     /**
      * Service sync, points sync and tracking refresh, at config('apaczka.schedule.*') (an invalid
      * expression falls back to the package default). Each runs on one server, never twice at
-     * once, and only while the credentials are set.
+     * once, and only while the credentials are set. The overlap lock expires well before the next
+     * run (180 minutes for the daily syncs, 60 for the refresh), so one crashed run never blocks
+     * the following ones.
      */
     public function scheduleCommands(Schedule $schedule): void
     {
         $commands = [
-            SyncServicesCommand::NAME => ['services', '20 3 * * *'],
-            SyncPointsCommand::NAME => ['points', '40 3 * * *'],
-            RefreshShipmentsCommand::NAME => ['refresh', '25 */2 * * *'],
+            SyncServicesCommand::NAME => ['services', '20 3 * * *', 180],
+            SyncPointsCommand::NAME => ['points', '40 3 * * *', 180],
+            RefreshShipmentsCommand::NAME => ['refresh', '25 */2 * * *', 60],
         ];
 
-        foreach ($commands as $command => [$key, $default]) {
+        foreach ($commands as $command => [$key, $default, $lockMinutes]) {
             $cron = config('apaczka.schedule.'.$key);
 
             $schedule->command($command)
                 ->cron(is_string($cron) && CronExpression::isValidExpression(trim($cron)) ? trim($cron) : $default)
                 ->when(ApaczkaClient::isConfigured(...))
-                ->withoutOverlapping()
+                ->withoutOverlapping($lockMinutes)
                 ->onOneServer();
         }
     }

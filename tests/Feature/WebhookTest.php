@@ -236,14 +236,14 @@ it('leaves the status unchanged and logs an unknown Apaczka status', function ()
     Log::spy();
     $shipment = apaczkaWebhookShipment(['status' => ShipmentStatus::InTransit, 'carrier_status' => 'ON_THE_WAY']);
 
-    apaczkaWebhookPost($this, apaczkaWebhookResponse([['TELEPORTED', '2026-12-01T12:15:00']]))->assertOk();
-    apaczkaWebhookPost($this, apaczkaWebhookResponse([['TELEPORTED', '2026-12-01T13:15:00'], ['AVIZO', '2026-12-01T14:15:00']]))->assertOk();
+    apaczkaWebhookPost($this, apaczkaWebhookResponse([['TELEPORTED_IN_WEBHOOK_TEST', '2026-12-01T12:15:00']]))->assertOk();
+    apaczkaWebhookPost($this, apaczkaWebhookResponse([['TELEPORTED_IN_WEBHOOK_TEST', '2026-12-01T13:15:00'], ['AVIZO', '2026-12-01T14:15:00']]))->assertOk();
 
     $shipment->refresh();
 
     expect($shipment->status)->toBe(ShipmentStatus::InTransit)
         ->and($shipment->carrier_status)->toBe('AVIZO')
         ->and(ShipmentEvent::query()->where('shipment_id', $shipment->id)->count())->toBe(3);
-    Log::shouldHaveReceived('warning')->withArgs(static fn (string $message, array $context = []): bool => ($context['status'] ?? null) === 'TELEPORTED')->once();
+    Log::shouldHaveReceived('warning')->withArgs(static fn (string $message, array $context = []): bool => ($context['status'] ?? null) === 'TELEPORTED_IN_WEBHOOK_TEST')->once();
     Log::shouldNotHaveReceived('warning', [Mockery::any(), Mockery::on(static fn (mixed $context): bool => is_array($context) && ($context['status'] ?? null) === 'AVIZO')]);
 });
