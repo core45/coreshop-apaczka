@@ -40,6 +40,10 @@ final class ApaczkaPointPicker extends Component
     /** The label of the highlighted point; display state only. */
     public ?string $selectedLabel = null;
 
+    /** The code of the highlighted point, kept to re-check cash on delivery when the payment changes. */
+    #[Locked]
+    public ?string $selectedCode = null;
+
     public ?string $notice = null;
 
     /**
@@ -59,6 +63,7 @@ final class ApaczkaPointPicker extends Component
 
         if ($point === null) {
             $this->selectedLabel = null;
+            $this->selectedCode = null;
             $this->notice = __('apaczka::messages.picker.point_unavailable');
             Log::warning('Apaczka picker: the selected point did not resolve.', [
                 'handler' => $handler->key(),
@@ -69,12 +74,14 @@ final class ApaczkaPointPicker extends Component
         }
 
         $this->selectedLabel = $point->label;
+        $this->selectedCode = $point->code;
         $this->dispatch(ShippingHandler::DELIVERY_POINT_SELECTED_EVENT, handler: $handler->key(), code: $point->code);
     }
 
     public function clearSelection(): void
     {
         $this->selectedLabel = null;
+        $this->selectedCode = null;
         $this->notice = null;
         $this->dispatch(self::CLEARED_EVENT);
     }
@@ -82,25 +89,49 @@ final class ApaczkaPointPicker extends Component
     public function render(): View
     {
         $handler = $this->apaczkaHandler();
+        $this->dropSelectionRefusingCashOnDelivery($handler);
         $supplier = $handler?->service()->supplier;
 
         return view('apaczka::livewire.apaczka-point-picker', [
-            'scriptUrl' => (string) config('apaczka.map.script_url'),
+            'scriptUrl' => $this->trustedScriptUrl(),
             'appId' => (string) config('apaczka.app_id'),
             'supplier' => $supplier === null ? null : (string) (config('apaczka.map.supplier_aliases')[$supplier] ?? $supplier),
-            'criteria' => $this->criteria(),
         ]);
     }
 
     /**
-     * Widget criteria: points that accept receivers, plus cash on delivery points while on-delivery
-     * payment is selected.
-     *
-     * @return array<string, bool>
+     * When on-delivery payment becomes selected, a chosen point that refuses it is dropped with a notice.
      */
-    private function criteria(): array
+    private function dropSelectionRefusingCashOnDelivery(?ApaczkaServiceHandler $handler): void
     {
-        return ['services_receiver' => true, ...($this->cashOnDelivery ? ['services_cod' => true] : [])];
+        if (!$this->cashOnDelivery || $this->selectedCode === null || !$handler instanceof ApaczkaServiceHandler) {
+            return;
+        }
+
+        if ($handler->resolvePoint($this->selectedCode)?->allowsCashOnDelivery() === true) {
+            return;
+        }
+
+        $this->selectedLabel = null;
+        $this->selectedCode = null;
+        $this->notice = __('apaczka::messages.picker.cod_unavailable');
+        $this->dispatch(self::CLEARED_EVENT);
+    }
+
+    /**
+     * The map script runs in the shop page, so only an https URL on apaczka.pl is ever rendered.
+     */
+    private function trustedScriptUrl(): ?string
+    {
+        $url = (string) config('apaczka.map.script_url');
+        $parts = parse_url($url);
+        $host = is_array($parts) ? strtolower((string) ($parts['host'] ?? '')) : '';
+
+        if (($parts['scheme'] ?? null) !== 'https' || ($host !== 'apaczka.pl' && !str_ends_with($host, '.apaczka.pl'))) {
+            return null;
+        }
+
+        return $url;
     }
 
     private function apaczkaHandler(): ?ApaczkaServiceHandler
