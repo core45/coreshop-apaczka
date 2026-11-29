@@ -12,6 +12,7 @@ use App\Models\Shipping;
 use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
 use Core45\Apaczka\Services\ApaczkaServiceData;
 use Core45\Apaczka\Settings\ApaczkaSettings;
+use Core45\Apaczka\Shipments\ApaczkaSendOutcomeUnknown;
 use Core45\Apaczka\Shipments\SendingMethodKey;
 use Core45\Apaczka\Shipments\SendRecovery;
 use Core45\Apaczka\Tests\Support\ApaczkaTesting;
@@ -159,6 +160,8 @@ function shipmentsTestPickupHours(): array
 {
     return ['postal_code' => '30-001', 'hours' => [
         '2026-11-30' => ['date' => '2026-11-30', 'services' => ['21' => ['timefrom' => '09:00', 'timeto' => '15:00']]],
+        // 10:00 UTC is 11:00 in Poland: the first window of today has ended.
+        '2026-12-01' => ['date' => '2026-12-01', 'services' => ['21' => [['timefrom' => '08:00', 'timeto' => '11:00'], ['timefrom' => '12:00', 'timeto' => '16:00']]]],
         '2026-12-02' => ['date' => '2026-12-02', 'services' => ['21' => ['timefrom' => '09:00', 'timeto' => '15:00']]],
         '2026-12-03' => ['date' => '2026-12-03', 'services' => ['21' => ['timefrom' => '10:00', 'timeto' => '14:00']]],
         '2026-12-04' => ['date' => '2026-12-04', 'services' => ['21' => ['timefrom' => '08:00', 'timeto' => '12:00']]],
@@ -377,9 +380,9 @@ it('sends drop-off as SELF and a chosen courier window as COURIER with date and 
         ->and(SendingMethodKey::parse($window)['date'])->toBe('2026-12-02')
         ->and(array_keys($options->sendingMethods))->toBe([
             SendingMethodKey::SELF,
+            SendingMethodKey::courier('2026-12-01', '12:00', '16:00'),
             $window,
             SendingMethodKey::courier('2026-12-03', '10:00', '14:00'),
-            SendingMethodKey::courier('2026-12-04', '08:00', '12:00'),
         ])
         ->and($options->defaultSendingMethod)->toBe(SendingMethodKey::SELF)
         ->and(array_keys($options->parcelTemplates))->toBe(['products', 'default'])
@@ -397,7 +400,9 @@ it('sends drop-off as SELF and a chosen courier window as COURIER with date and 
 
     // A courier pickup type in the settings preselects the first window.
     shipmentsTestSettings([ApaczkaSettings::PICKUP_TYPE => 'COURIER']);
-    expect($handler->shipmentOptions($dropOff)->defaultSendingMethod)->toBe($window);
+    expect($handler->shipmentOptions($dropOff)->defaultSendingMethod)->toBe(SendingMethodKey::courier('2026-12-01', '12:00', '16:00'))
+        // The form, both creates (each reading the options twice) and this call share one answer.
+        ->and(shipmentsTestCalls('pickup_hours/'))->toBe(1);
 });
 
 it('offers only self drop-off when pickup_hours fails', function (): void {
@@ -469,7 +474,7 @@ it('keeps the row Created and active after a send with unknown outcome', functio
     expect($stored->status)->toBe(ShipmentStatus::Created)
         ->and($stored->active_key)->not->toBeNull()
         ->and($stored->external_id)->toBeNull()
-        ->and($stored->error)->not->toBeNull()
+        ->and($stored->error)->toBe(__('apaczka::shipments.errors.outcome_unknown', ['shipment' => $stored->id]))
         ->and($stored->meta['apaczka'][SendRecovery::SEND_ATTEMPTED_AT] ?? null)->toBe('2026-12-01T10:00:00+00:00')
         ->and($stored->meta['apaczka'][SendRecovery::OUTCOME_UNKNOWN] ?? null)->toBeTrue()
         ->and(SendRecovery::hasUnknownOutcome($stored))->toBeTrue()
@@ -613,4 +618,97 @@ it('cancels before handover and reports false after', function (): void {
         ->and($handedOver->fresh()->status)->toBe(ShipmentStatus::Confirmed)
         ->and($handler->canCancel(Shipment::factory()->for($order)->forLine('line-a')->delivered()->create(['handler' => 'apaczka_21'])))->toBeFalse()
         ->and($handler->canCancel(Shipment::factory()->for($order)->forLine('line-b')->create(['handler' => 'apaczka_21', 'external_id' => null])))->toBeFalse();
+});
+
+it('treats a 200 answer without an order id as an unknown outcome', function (): void {
+    shipmentsTestFake([ApaczkaTesting::url('order_send/') => shipmentsTestAnswer(['order' => []])]);
+
+    $shipment = app(ShipmentService::class)->create(shipmentsTestOrder(), OrderShipmentLine::BULK);
+
+    expect($shipment->status)->toBe(ShipmentStatus::Created)
+        ->and($shipment->active_key)->not->toBeNull()
+        ->and($shipment->external_id)->toBeNull()
+        ->and($shipment->error)->toBe(__('apaczka::shipments.errors.outcome_unknown', ['shipment' => $shipment->id]))
+        ->and(SendRecovery::hasUnknownOutcome($shipment->fresh()))->toBeTrue();
+});
+
+it('refuses a second claim of a send attempt made from a stale copy of the row', function (): void {
+    $order = shipmentsTestOrder();
+    $shipment = Shipment::factory()->for($order)->create(['handler' => 'apaczka_21', 'external_id' => null]);
+    $staleCopy = Shipment::query()->findOrFail($shipment->id);
+
+    SendRecovery::claimAttempt($shipment);
+
+    expect(fn () => SendRecovery::claimAttempt($staleCopy))->toThrow(ApaczkaSendOutcomeUnknown::class)
+        ->and(SendRecovery::attemptedAt($shipment->fresh()))->toBe('2026-12-01T10:00:00+00:00');
+});
+
+it('frees the line when the shipment cannot be prepared, without sending', function (): void {
+    shipmentsTestFake([ApaczkaTesting::url('order_valuation/') => static fn () => throw new RuntimeException('Unexpected client failure')]);
+
+    $shipment = app(ShipmentService::class)->create(shipmentsTestOrder(), OrderShipmentLine::BULK);
+
+    expect($shipment->status)->toBe(ShipmentStatus::Failed)
+        ->and($shipment->active_key)->toBeNull()
+        ->and($shipment->fresh()->meta)->not->toHaveKey('apaczka')
+        ->and(shipmentsTestSentOrders())->toBe([]);
+});
+
+it('takes over the order of a send whose id was not stored, without sending again', function (): void {
+    shipmentsTestFake();
+    Http::fake([ApaczkaTesting::url('order/9001/') => shipmentsTestAnswer(['order' => ['id' => 9001, 'waybill_number' => 'WB9001', 'status' => 'NEW']])]);
+    $failOnce = true;
+    // The write that stores the external id fails once (a deadlock, a dropped connection).
+    Shipment::saving(static function (Shipment $shipment) use (&$failOnce): void {
+        if ($failOnce && $shipment->isDirty('external_id') && $shipment->external_id !== null) {
+            $failOnce = false;
+
+            throw new RuntimeException('Deadlock found when trying to get lock');
+        }
+    });
+    $service = app(ShipmentService::class);
+    $order = shipmentsTestOrder();
+
+    expect(fn () => $service->create($order, OrderShipmentLine::BULK))->toThrow(RuntimeException::class, 'Deadlock');
+
+    $shipment = Shipment::query()->where('order_id', $order->id)->sole();
+
+    expect($shipment->status)->toBe(ShipmentStatus::Created)
+        ->and($shipment->external_id)->toBeNull()
+        ->and($shipment->active_key)->not->toBeNull()
+        ->and(SendRecovery::knownOrderId($shipment))->toBe('9001');
+
+    $this->travel(ShipmentService::STUCK_AFTER_MINUTES + 1)->minutes();
+    $retried = $service->retry($shipment);
+
+    expect($retried->external_id)->toBe('9001')
+        ->and($retried->tracking_number)->toBe('WB9001')
+        ->and($retried->error)->toBeNull()
+        ->and($retried->fresh()->meta)->not->toHaveKey('apaczka')
+        ->and(shipmentsTestSentOrders())->toHaveCount(1);
+});
+
+it('adopts the recorded order of an unstored send and never confirms it as not sent', function (): void {
+    shipmentsTestFake();
+    Http::fake([ApaczkaTesting::url('order/9001/') => shipmentsTestAnswer(null, 500, 'Internal error')]);
+    $order = shipmentsTestOrder();
+    $shipment = Shipment::factory()->for($order)->create(['handler' => 'apaczka_21', 'external_id' => null, 'reference' => $order->uuid]);
+    SendRecovery::claimAttempt($shipment);
+    SendRecovery::recordSent($shipment, '9001', 'WB9001');
+    $this->travel(ShipmentService::STUCK_AFTER_MINUTES + 1)->minutes();
+
+    $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id, '--not-sent' => true])->assertFailed();
+    $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id, '--order-id' => '9002'])->assertFailed();
+
+    expect($shipment->fresh()->status)->toBe(ShipmentStatus::Created)
+        ->and(SendRecovery::knownOrderId($shipment->fresh()))->toBe('9001');
+
+    // Apaczka cannot be read now: the recorded id and waybill stand in.
+    $this->artisan('apaczka:resolve-send', ['shipment' => $shipment->id])->assertSuccessful();
+    $adopted = $shipment->fresh();
+
+    expect($adopted->external_id)->toBe('9001')
+        ->and($adopted->tracking_number)->toBe('WB9001')
+        ->and($adopted->meta)->not->toHaveKey('apaczka')
+        ->and(shipmentsTestSentOrders())->toBe([]);
 });

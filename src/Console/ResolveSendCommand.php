@@ -9,11 +9,14 @@ use Core45\Apaczka\Shipments\SendRecovery;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 use Core45\Shipping\Models\Shipment;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Resolves an Apaczka shipment whose order_send/ ended without an answer (D6), after the owner
  * checked the Apaczka panel: --order-id adopts the Apaczka order found there, --not-sent frees
- * the line because none exists.
+ * the line because none exists. A shipment that recorded the order of its own answered send
+ * adopts that order with no option.
  */
 final class ResolveSendCommand extends Command
 {
@@ -21,7 +24,7 @@ final class ResolveSendCommand extends Command
 
     protected $signature = self::NAME.'
         {shipment : The id of the shipments row}
-        {--order-id= : The id of the Apaczka order found in the Apaczka panel}
+        {--order-id= : The id of the Apaczka order found in the Apaczka panel (not needed when the shipment recorded it)}
         {--not-sent : Apaczka has no order for this shipment}';
 
     protected $description = 'Resolve an Apaczka shipment whose send ended without an answer';
@@ -32,7 +35,7 @@ final class ResolveSendCommand extends Command
         $orderId = is_string($orderId) ? trim($orderId) : '';
         $notSent = (bool) $this->option('not-sent');
 
-        if (($orderId !== '') === $notSent) {
+        if ($orderId !== '' && $notSent) {
             $this->error((string) __('apaczka::shipments.resolve.one_option'));
 
             return self::FAILURE;
@@ -47,10 +50,21 @@ final class ResolveSendCommand extends Command
             return self::FAILURE;
         }
 
+        if (!$notSent && $orderId === '' && SendRecovery::knownOrderId($shipment) === null) {
+            $this->error((string) __('apaczka::shipments.resolve.one_option'));
+
+            return self::FAILURE;
+        }
+
         try {
-            $notSent ? $recovery->confirmNotSent($shipment) : $recovery->adopt($shipment, $orderId);
+            $notSent ? $recovery->confirmNotSent($shipment) : $recovery->adopt($shipment, $orderId !== '' ? $orderId : null);
         } catch (ShipmentOperationFailed $exception) {
             $this->error($exception->getMessage());
+
+            return self::FAILURE;
+        } catch (Throwable $exception) {
+            Log::error('apaczka:resolve-send failed.', ['shipment' => $shipment->id, 'exception' => $exception::class, 'message' => mb_substr($exception->getMessage(), 0, 500)]);
+            $this->error((string) __('apaczka::shipments.resolve.unexpected'));
 
             return self::FAILURE;
         }

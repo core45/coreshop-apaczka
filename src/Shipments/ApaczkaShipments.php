@@ -21,6 +21,7 @@ use Core45\Shipping\Shipments\Data\ShipmentCreationOptions;
 use Core45\Shipping\Shipments\Data\ShipmentLabel;
 use Core45\Shipping\Shipments\Data\ShipmentRequest;
 use Core45\Shipping\Shipments\Data\ShipmentResult;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -54,6 +55,12 @@ final readonly class ApaczkaShipments
 
     private const array WINDOW_TO_KEYS = ['hours_to', 'timeto', 'time_to', 'to'];
 
+    private const string PICKUP_HOURS_CACHE_PREFIX = 'apaczka.pickup_hours.';
+
+    private const int PICKUP_HOURS_CACHE_SECONDS = 60;
+
+    private const string PICKUP_TIMEZONE = 'Europe/Warsaw';
+
     private const string TIME_PATTERN = '/^(?:[01]\d|2[0-3]):[0-5]\d/';
 
     private const string DATE_PATTERN = '/^\d{4}-\d{2}-\d{2}\z/';
@@ -86,14 +93,22 @@ final readonly class ApaczkaShipments
     }
 
     /**
-     * Re-valuates the order for the row's service, then calls order_send/ exactly once.
+     * Re-valuates the order for the row's service, then calls order_send/ exactly once. The
+     * answer's order id is recorded in the row meta before it is returned, and shipping-core drops
+     * that meta in the same write that stores the external id (ShipmentResult::$forgetMetaKeys):
+     * a call whose id never reached the row is taken over by the next call, never sent again.
      *
      * @throws ShipmentOperationFailed when the data is incomplete or Apaczka refuses (nothing was created)
-     * @throws ApaczkaSendOutcomeUnknown|ApaczkaException when Apaczka may have created the order
+     * @throws ApaczkaSendOutcomeUnknown when Apaczka may have created the order
      */
     public function createShipment(ApaczkaServiceData $service, ShipmentRequest $request): ShipmentResult
     {
         $shipment = $request->shipment;
+        $known = $this->knownOrderResult($shipment);
+
+        if ($known instanceof ShipmentResult) {
+            return $known;
+        }
 
         if (SendRecovery::attemptedAt($shipment) !== null) {
             SendRecovery::markOutcomeUnknown($shipment);
@@ -101,16 +116,7 @@ final readonly class ApaczkaShipments
             throw ApaczkaSendOutcomeUnknown::forShipment($shipment);
         }
 
-        if (!ApaczkaClient::isConfigured()) {
-            throw ShipmentOperationFailed::carrier(__('apaczka::messages.errors.not_configured'));
-        }
-
-        if (!$this->settings->isSenderComplete()) {
-            throw ShipmentOperationFailed::carrier(__('apaczka::shipments.errors.sender_incomplete'));
-        }
-
-        $order = $this->orderPayload($service, $request);
-        $this->revaluate($service, $order);
+        $order = $this->prepare($service, $request);
 
         SendRecovery::claimAttempt($shipment);
 
@@ -123,26 +129,107 @@ final readonly class ApaczkaShipments
                 throw ShipmentOperationFailed::carrier($exception->getMessage());
             }
 
-            SendRecovery::markOutcomeUnknown($shipment);
-
-            throw $exception;
+            throw $this->outcomeUnknown($shipment, $exception);
         } catch (Throwable $exception) {
-            SendRecovery::markOutcomeUnknown($shipment);
-
-            throw $exception;
+            throw $this->outcomeUnknown($shipment, $exception);
         }
 
         $created = is_array($response['order'] ?? null) ? $response['order'] : [];
+        $orderId = self::scalar($created['id'] ?? null);
 
-        if (self::scalar($created['id'] ?? null) === null) {
-            SendRecovery::markOutcomeUnknown($shipment);
-
-            throw ApaczkaSendOutcomeUnknown::forShipment($shipment);
+        if ($orderId === null) {
+            throw $this->outcomeUnknown($shipment);
         }
 
-        SendRecovery::forgetAttempt($shipment);
+        try {
+            SendRecovery::recordSent($shipment, $orderId, self::scalar($created['waybill_number'] ?? null));
+        } catch (Throwable $exception) {
+            // The order exists but the row could not record it: the owner adopts it by its id.
+            throw ApaczkaSendOutcomeUnknown::forShipment($shipment, $exception);
+        }
 
-        return self::result($created);
+        return self::result($created, [SendRecovery::META]);
+    }
+
+    /**
+     * The order an earlier order_send/ of this row created, when its id was recorded in the row
+     * meta but never stored as the external id (the store failed, or the process died). It is
+     * read again with order/{id}/; when Apaczka cannot answer now, the recorded id and waybill
+     * stand in. Null when the row knows no such order.
+     */
+    public function knownOrderResult(Shipment $shipment): ?ShipmentResult
+    {
+        $orderId = SendRecovery::knownOrderId($shipment);
+
+        if ($orderId === null || $shipment->external_id !== null) {
+            return null;
+        }
+
+        try {
+            $response = $this->client->order($orderId);
+            $order = is_array($response['order'] ?? null) ? $response['order'] : $response;
+
+            if (self::scalar($order['id'] ?? null) === $orderId) {
+                return self::result($order, [SendRecovery::META]);
+            }
+        } catch (ApaczkaException $exception) {
+            Log::info('Apaczka order of a recorded send could not be read; the recorded id is used.', ['shipment' => $shipment->id, 'status' => $exception->getCode()]);
+        }
+
+        return self::result(['id' => $orderId, 'waybill_number' => SendRecovery::knownWaybill($shipment)], [SendRecovery::META]);
+    }
+
+    /**
+     * Everything before the send. Nothing has been sent yet, so any failure here is definite
+     * (the row becomes Failed and its line free), never an unknown outcome.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws ShipmentOperationFailed
+     */
+    private function prepare(ApaczkaServiceData $service, ShipmentRequest $request): array
+    {
+        try {
+            if (!ApaczkaClient::isConfigured()) {
+                throw ShipmentOperationFailed::carrier(__('apaczka::messages.errors.not_configured'));
+            }
+
+            if (!$this->settings->isSenderComplete()) {
+                throw ShipmentOperationFailed::carrier(__('apaczka::shipments.errors.sender_incomplete'));
+            }
+
+            $order = $this->orderPayload($service, $request);
+            $this->revaluate($service, $order);
+
+            return $order;
+        } catch (ShipmentOperationFailed $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            Log::error('Apaczka shipment could not be prepared; nothing was sent.', [
+                'shipment' => $request->shipment->id,
+                'exception' => $exception::class,
+                'message' => mb_substr($exception->getMessage(), 0, 500),
+            ]);
+
+            throw ShipmentOperationFailed::unexpected();
+        }
+    }
+
+    /**
+     * Flags the row's attempt for the owner and returns the exception for shipping-core, which
+     * keeps the row Created and active and shows its message.
+     */
+    private function outcomeUnknown(Shipment $shipment, ?Throwable $cause = null): ApaczkaSendOutcomeUnknown
+    {
+        Log::warning('Apaczka order_send ended without a usable answer; the shipment waits for the owner.', [
+            'shipment' => $shipment->id,
+            'exception' => $cause instanceof Throwable ? $cause::class : null,
+            'status' => $cause?->getCode(),
+        ]);
+
+        SendRecovery::markOutcomeUnknown($shipment);
+
+        return ApaczkaSendOutcomeUnknown::forShipment($shipment, $cause);
     }
 
     /**
@@ -150,8 +237,9 @@ final readonly class ApaczkaShipments
      * are kept: the answer echoes the receiver's personal data. Created until tracking says more.
      *
      * @param  array<array-key, mixed>  $order
+     * @param  list<string>  $forgetMetaKeys  removed by shipping-core together with storing the id
      */
-    public static function result(array $order): ShipmentResult
+    public static function result(array $order, array $forgetMetaKeys = []): ShipmentResult
     {
         $status = self::scalar($order['status'] ?? null);
         $waybill = self::scalar($order['waybill_number'] ?? null);
@@ -168,6 +256,7 @@ final readonly class ApaczkaShipments
                 'waybill_number' => $waybill,
                 'pickup_number' => self::scalar($order['pickup_number'] ?? null),
             ], static fn (?string $value): bool => $value !== null),
+            forgetMetaKeys: $forgetMetaKeys,
         );
     }
 
@@ -448,21 +537,34 @@ final readonly class ApaczkaShipments
         }
 
         try {
-            $response = $this->client->call('pickup_hours', ['postal_code' => $postalCode, 'service_id' => OrderPayload::serviceId($service)], self::PICKUP_HOURS_TIMEOUT);
+            // One call per create: shipping-core reads the options twice (validation, then the send).
+            $response = Cache::remember(
+                self::PICKUP_HOURS_CACHE_PREFIX.$service->serviceId.'.'.$postalCode,
+                self::PICKUP_HOURS_CACHE_SECONDS,
+                fn (): array => $this->client->call('pickup_hours', ['postal_code' => $postalCode, 'service_id' => OrderPayload::serviceId($service)], self::PICKUP_HOURS_TIMEOUT),
+            );
         } catch (Throwable $exception) {
             Log::info('Apaczka pickup hours are unavailable; only drop-off is offered.', ['service_id' => $service->serviceId, 'exception' => $exception::class]);
 
             return [];
         }
 
+        // Apaczka's pickup hours are Polish local time; a window of today that has ended is dropped.
+        $now = CarbonImmutable::now(self::PICKUP_TIMEZONE);
+        $today = $now->toDateString();
         $days = [];
 
         foreach (is_array($response['hours'] ?? null) ? $response['hours'] : [] as $key => $entry) {
             $date = is_array($entry) && is_string($entry['date'] ?? null) ? $entry['date'] : (string) $key;
 
-            if (preg_match(self::DATE_PATTERN, $date) === 1 && $date >= CarbonImmutable::today()->toDateString()) {
-                $days[$date] = self::windows(is_array($entry) ? ($entry['services'] ?? $entry) : null, $service->serviceId);
+            if (preg_match(self::DATE_PATTERN, $date) !== 1 || $date < $today) {
+                continue;
             }
+
+            $days[$date] = array_values(array_filter(
+                self::windows(is_array($entry) ? ($entry['services'] ?? $entry) : null, $service->serviceId),
+                static fn (array $window): bool => $date !== $today || $window[1] > $now->format('H:i'),
+            ));
         }
 
         ksort($days);

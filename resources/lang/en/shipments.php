@@ -25,11 +25,13 @@ return [
         'reference_mismatch' => 'Apaczka order :id does not carry this shipment\'s reference, so it is not this shipment\'s order.',
         'adopt_cancelled' => 'Apaczka order :id is cancelled.',
         'confirmed_not_sent' => 'Apaczka did not create this order (confirmed by the owner). It can be sent again.',
+        'order_known' => 'Apaczka created order :id for this shipment, so it is not unsent: adopt it (apaczka:resolve-send without options).',
     ],
     'resolve' => [
         'one_option' => 'Give exactly one of --order-id or --not-sent.',
         'not_found' => 'No Apaczka shipment with this id.',
         'adopted' => 'Shipment :shipment now has Apaczka order :order.',
         'not_sent' => 'Shipment :shipment is marked as not sent; its line is free again.',
+        'unexpected' => 'The shipment could not be resolved; the details are in the log.',
     ],
 ];

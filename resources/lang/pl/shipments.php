@@ -25,11 +25,13 @@ return [
         'reference_mismatch' => 'Zlecenie Apaczki :id nie ma numeru referencyjnego tej przesyłki, więc nie jest jej zleceniem.',
         'adopt_cancelled' => 'Zlecenie Apaczki :id jest anulowane.',
         'confirmed_not_sent' => 'Apaczka nie utworzyła tego zlecenia (potwierdzone przez właściciela). Można je wysłać ponownie.',
+        'order_known' => 'Apaczka utworzyła zlecenie :id dla tej przesyłki, więc nie jest ona niewysłana: przejmij je (apaczka:resolve-send bez opcji).',
     ],
     'resolve' => [
         'one_option' => 'Podaj dokładnie jedną z opcji --order-id lub --not-sent.',
         'not_found' => 'Nie ma przesyłki Apaczki o tym numerze.',
         'adopted' => 'Przesyłka :shipment ma teraz zlecenie Apaczki :order.',
         'not_sent' => 'Przesyłka :shipment jest oznaczona jako niewysłana; jej linia jest znowu wolna.',
+        'unexpected' => 'Nie udało się rozstrzygnąć przesyłki; szczegóły są w logu.',
     ],
 ];
