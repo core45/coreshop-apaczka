@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Models\Currency;
+use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
+use Core45\Apaczka\Handlers\HandlerRegistrar;
+use Core45\Apaczka\Models\ApaczkaService;
+use Core45\Shipping\ShippingHandlerRegistry;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+beforeEach(function (): void {
+    Cache::forget(HandlerRegistrar::CACHE_KEY);
+});
+
+function makeService(string $id, string $name, array $attributes = []): ApaczkaService
+{
+    return ApaczkaService::query()->create([
+        'service_id' => $id,
+        'name' => $name,
+        'supplier' => 'DHL',
+        ...$attributes,
+    ]);
+}
+
+it('registers one handler per active service as apaczka_{service_id}', function (): void {
+    makeService('21', 'DHL Krajowy');
+    makeService('30', 'InPost Paczkomat', ['door_to_point' => true, 'cod_capable' => true]);
+    makeService('40', 'Retired', ['active' => false]);
+    $registry = new ShippingHandlerRegistry;
+
+    $count = (new HandlerRegistrar)->register($registry);
+
+    expect($count)->toBe(2)
+        ->and(array_keys($registry->all()))->toBe(['apaczka_21', 'apaczka_30'])
+        ->and($registry->has('apaczka_40'))->toBeFalse()
+        ->and($registry->get('apaczka_30')->requiresDeliveryPoint())->toBeTrue()
+        ->and($registry->get('apaczka_30')->pickerComponent())->toBe(ApaczkaServiceHandler::PICKER)
+        ->and($registry->get('apaczka_21')->pickerComponent())->toBeNull()
+        ->and($registry->get('apaczka_30')->supportsCashOnDelivery())->toBeTrue();
+});
+
+it('labels a handler with the Apaczka service name', function (): void {
+    makeService('21', 'DHL Krajowy');
+    $registry = new ShippingHandlerRegistry;
+
+    (new HandlerRegistrar)->register($registry);
+
+    expect($registry->get('apaczka_21')->label())->toBe('DHL Krajowy');
+});
+
+it('allows cash on delivery in PLN only', function (): void {
+    config(['apaczka.cod.max_amount' => 400000]);
+    makeService('30', 'InPost Paczkomat', ['cod_capable' => true]);
+    $registry = new ShippingHandlerRegistry;
+    (new HandlerRegistrar)->register($registry);
+
+    $handler = $registry->get('apaczka_30');
+
+    expect($handler->maxCashOnDeliveryAmount(new Currency(['code' => 'PLN'])))->toBe(400000)
+        ->and($handler->maxCashOnDeliveryAmount(new Currency(['code' => 'EUR'])))->toBeNull();
+});
+
+it('registers nothing and boots when the apaczka_services table is missing', function (): void {
+    Schema::drop('apaczka_services');
+
+    expect((new HandlerRegistrar)->register(new ShippingHandlerRegistry))->toBe(0);
+});
+
+it('registers nothing when the database is unreachable', function (): void {
+    $default = config('database.default');
+    config([
+        'database.default' => 'apaczka_broken',
+        'database.connections.apaczka_broken' => ['driver' => 'sqlite', 'database' => '/nonexistent-dir/apaczka.sqlite', 'prefix' => ''],
+    ]);
+
+    try {
+        expect((new HandlerRegistrar)->register(new ShippingHandlerRegistry))->toBe(0);
+    } finally {
+        config(['database.default' => $default]);
+        DB::purge('apaczka_broken');
+    }
+});
