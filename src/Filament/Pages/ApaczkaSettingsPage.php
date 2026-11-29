@@ -144,6 +144,7 @@ final class ApaczkaSettingsPage extends Page implements HasForms
                             ->options(PickupType::options())
                             ->required(),
                         Select::make('label_format')
+                            ->visible(fn (): bool => count(LabelFormat::options()) > 1)
                             ->label(__('apaczka::settings.fields.label_format'))
                             ->hint(fn (): string => $this->sourceHint('label_format'))
                             ->options(LabelFormat::options())

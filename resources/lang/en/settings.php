@@ -85,10 +85,12 @@ return [
         ],
         'help' => [
             'markup_fixed' => 'In the shop main currency, for example 4,50.',
-            'markup_percent' => 'From 0 to 999.99.',
+            'markup_percent' => 'From 0 to 999,99.',
         ],
         'validation' => [
             'markup_fixed' => 'Enter a non-negative amount with at most two decimals, for example 1 234,50.',
+            'markup_fixed_max' => 'The amount is too high.',
+            'markup_percent' => 'Enter a percentage from 0 to 999,99.',
         ],
     ],
 ];

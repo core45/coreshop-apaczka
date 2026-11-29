@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Core45\Apaczka\Filament\Pages;
 
+use App\Models\Currency;
 use App\Models\Shipping;
 use App\Models\SystemSetting;
 use BackedEnum;
+use Closure;
 use Core45\Apaczka\Models\ApaczkaShippingRow;
 use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
@@ -32,6 +34,9 @@ final class ApaczkaShippingRowsPage extends Page implements HasTable
     use InteractsWithTable;
 
     public const float MAX_PERCENT = 999.99;
+
+    /** The markup_fixed column is an unsignedInteger. */
+    public const int MAX_MARKUP_FIXED_MINOR = 4294967295;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedReceiptPercent;
 
@@ -85,7 +90,7 @@ final class ApaczkaShippingRowsPage extends Page implements HasTable
                     ->searchable(),
                 TextColumn::make('markup_fixed')
                     ->label(__('apaczka::settings.rows.columns.markup_fixed'))
-                    ->state(fn (Shipping $record): string => self::formatMinor($this->markupFor($record)->markup_fixed ?? 0)),
+                    ->state(fn (Shipping $record): string => self::formatMinor($this->markupFor($record)->markup_fixed ?? 0).' '.self::mainCurrencyCode()),
                 TextColumn::make('markup_percent')
                     ->label(__('apaczka::settings.rows.columns.markup_percent'))
                     ->state(fn (Shipping $record): string => number_format((float) ($this->markupFor($record)->markup_percent ?? 0), 2, ',', ' ').' %'),
@@ -97,7 +102,7 @@ final class ApaczkaShippingRowsPage extends Page implements HasTable
                     ->authorize(static fn (): bool => self::canAccess())
                     ->fillForm(fn (Shipping $record): array => [
                         'markup_fixed' => self::formatMinor($this->markupFor($record)->markup_fixed ?? 0),
-                        'markup_percent' => number_format((float) ($this->markupFor($record)->markup_percent ?? 0), 2, '.', ''),
+                        'markup_percent' => number_format((float) ($this->markupFor($record)->markup_percent ?? 0), 2, ',', ''),
                     ])
                     ->schema([
                         TextInput::make('markup_fixed')
@@ -106,15 +111,23 @@ final class ApaczkaShippingRowsPage extends Page implements HasTable
                             ->required()
                             ->regex('/^\d[\d ]*(?:[.,]\d{1,2})?$/')
                             ->validationMessages(['regex' => __('apaczka::settings.rows.validation.markup_fixed')])
+                            ->rule(static fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
+                                if (self::parseMinor((string) $value) > self::MAX_MARKUP_FIXED_MINOR) {
+                                    $fail(__('apaczka::settings.rows.validation.markup_fixed_max'));
+                                }
+                            })
                             ->suffix(self::mainCurrencyCode()),
                         TextInput::make('markup_percent')
                             ->label(__('apaczka::settings.rows.fields.markup_percent'))
                             ->helperText(__('apaczka::settings.rows.help.markup_percent'))
                             ->required()
-                            ->numeric()
-                            ->minValue(0)
-                            ->maxValue(self::MAX_PERCENT)
-                            ->step(0.01)
+                            ->regex('/^\d{1,3}(?:[.,]\d{1,2})?$/')
+                            ->validationMessages(['regex' => __('apaczka::settings.rows.validation.markup_percent')])
+                            ->rule(static fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
+                                if (self::parsePercent((string) $value) > self::MAX_PERCENT) {
+                                    $fail(__('apaczka::settings.rows.validation.markup_percent'));
+                                }
+                            })
                             ->suffix('%'),
                     ])
                     ->action(function (array $data, Shipping $record): void {
@@ -124,7 +137,7 @@ final class ApaczkaShippingRowsPage extends Page implements HasTable
                             ['shipping_id' => $record->id],
                             [
                                 'markup_fixed' => self::parseMinor((string) $data['markup_fixed']),
-                                'markup_percent' => number_format((float) $data['markup_percent'], 2, '.', ''),
+                                'markup_percent' => number_format(self::parsePercent((string) $data['markup_percent']), 2, '.', ''),
                             ],
                         );
 
@@ -152,8 +165,19 @@ final class ApaczkaShippingRowsPage extends Page implements HasTable
         return (int) round(((float) str_replace([' ', ','], ['', '.'], trim($value))) * 100);
     }
 
+    private static function parsePercent(string $value): float
+    {
+        return (float) str_replace(',', '.', trim($value));
+    }
+
+    /**
+     * The code of the shop's main currency (the currencies table), the unit markup_fixed is
+     * stored in; money.defaultCurrency only when no main currency row exists.
+     */
     private static function mainCurrencyCode(): string
     {
-        return (string) config('money.defaultCurrency', 'EUR');
+        $code = Currency::query()->where('main_currency', true)->value('code');
+
+        return is_string($code) && $code !== '' ? $code : (string) config('money.defaultCurrency', 'EUR');
     }
 }

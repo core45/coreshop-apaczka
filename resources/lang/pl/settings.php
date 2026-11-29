@@ -89,6 +89,8 @@ return [
         ],
         'validation' => [
             'markup_fixed' => 'Podaj nieujemną kwotę z najwyżej dwoma miejscami po przecinku, na przykład 1 234,50.',
+            'markup_fixed_max' => 'Kwota jest zbyt wysoka.',
+            'markup_percent' => 'Podaj procent od 0 do 999,99.',
         ],
     ],
 ];

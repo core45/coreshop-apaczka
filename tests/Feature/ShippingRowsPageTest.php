@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Models\Currency;
 use App\Models\Shipping;
 use Core45\Apaczka\Filament\Pages\ApaczkaShippingRowsPage;
 use Core45\Apaczka\Models\ApaczkaShippingRow;
 use Core45\Shipping\Tests\Support\ShipmentTesting;
 use Filament\Actions\Testing\TestAction;
 use Livewire\Livewire;
-use PHPUnit\Framework\ExpectationFailedException;
 
 it('lists only rows bound to Apaczka handlers', function (): void {
     $this->actingAs(ShipmentTesting::staff(['Update:SystemSetting']));
@@ -33,7 +33,7 @@ it('saves markup fixed in minor units and percent with two decimals', function (
     $row = Shipping::factory()->withName('Apaczka DHL')->withHandler('apaczka_41')->create();
 
     Livewire::test(ApaczkaShippingRowsPage::class)
-        ->callAction(TestAction::make('edit')->table($row), ['markup_fixed' => '1 234,56', 'markup_percent' => '7.5'])
+        ->callAction(TestAction::make('edit')->table($row), ['markup_fixed' => '1 234,56', 'markup_percent' => '7,5'])
         ->assertHasNoFormErrors();
 
     $saved = ApaczkaShippingRow::query()->where('shipping_id', $row->id)->firstOrFail();
@@ -43,7 +43,7 @@ it('saves markup fixed in minor units and percent with two decimals', function (
 
     Livewire::test(ApaczkaShippingRowsPage::class)
         ->mountAction(TestAction::make('edit')->table($row))
-        ->assertSchemaStateSet(['markup_fixed' => '1 234,56', 'markup_percent' => '7.50']);
+        ->assertSchemaStateSet(['markup_fixed' => '1 234,56', 'markup_percent' => '7,50']);
 
     expect(ApaczkaShippingRow::query()->count())->toBe(1);
 });
@@ -61,6 +61,7 @@ it('refuses a negative markup or a percent above 999.99', function (array $input
     'negative fixed' => [['markup_fixed' => '-5', 'markup_percent' => '0'], 'markup_fixed'],
     'negative percent' => [['markup_fixed' => '0', 'markup_percent' => '-1'], 'markup_percent'],
     'percent too high' => [['markup_fixed' => '0', 'markup_percent' => '1000'], 'markup_percent'],
+    'fixed above the column limit' => [['markup_fixed' => '99999999999', 'markup_percent' => '0'], 'markup_fixed'],
 ]);
 
 it('authorizes the edit action', function (): void {
@@ -70,9 +71,22 @@ it('authorizes the edit action', function (): void {
 
     $this->actingAs(ShipmentTesting::staff(['ViewAny:SystemSetting']));
 
-    // An unauthorized action is not offered, so the test helper cannot even mount it.
-    expect(fn () => $page->callAction(TestAction::make('edit')->table($row), ['markup_fixed' => '5', 'markup_percent' => '1']))
-        ->toThrow(ExpectationFailedException::class);
+    $page->assertActionHidden(TestAction::make('edit')->table($row));
 
     expect(ApaczkaShippingRow::query()->exists())->toBeFalse();
+});
+
+it('labels the fixed markup with the real main currency, not money.defaultCurrency', function (): void {
+    $this->actingAs(ShipmentTesting::staff(['Update:SystemSetting']));
+    config(['money.defaultCurrency' => 'EUR']);
+    Currency::query()->update(['main_currency' => false]);
+    Currency::query()->updateOrCreate(['code' => 'PLN'], ['symbol' => 'zl', 'main_currency' => true, 'active' => true, 'exchange_rate' => 1.0, 'iso4217_code' => 985]);
+    $row = Shipping::factory()->withName('Apaczka DHL')->withHandler('apaczka_41')->create();
+    ApaczkaShippingRow::query()->create(['shipping_id' => $row->id, 'markup_fixed' => 123456, 'markup_percent' => 0]);
+
+    Livewire::test(ApaczkaShippingRowsPage::class)
+        ->assertSee('1 234,56 PLN')
+        ->assertDontSee('EUR')
+        ->mountAction(TestAction::make('edit')->table($row))
+        ->assertSee('PLN');
 });

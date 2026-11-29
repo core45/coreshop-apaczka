@@ -39,7 +39,6 @@ function completeApaczkaForm(array $overrides = []): array
         'parcel_weight_g' => '1000',
         'cod_bankaccount_id' => '',
         'cod_bankaccount' => '',
-        'label_format' => 'pdf',
         ...$overrides,
     ];
 }
