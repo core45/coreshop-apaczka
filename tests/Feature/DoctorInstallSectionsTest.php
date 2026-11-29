@@ -165,11 +165,8 @@ it('names the Structured alternative address section in the guideline and the in
     }
 
     $install = apaczkaPackageFile('INSTALL.md');
-    $section = substr($install, (int) strpos($install, '
-## Structured alternative address
-'));
-    $section = substr($section, 0, (int) strpos($section, '
-## ', 5));
+    $section = substr($install, (int) strpos($install, "\n## Structured alternative address\n"));
+    $section = substr($section, 0, (int) strpos($section, "\n## ", 5));
 
     expect($section)->toContain('### Detect')
         ->toContain('### Convert')
