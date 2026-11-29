@@ -1,0 +1,46 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Core45\Apaczka\Pricing;
+
+use App\Models\Currency;
+
+/**
+ * Apaczka prices in PLN; host lines are priced in the shop's main currency. A currency's
+ * exchange_rate means "1 unit of it = rate units of the main currency" (host CurrencyService).
+ *
+ * The main currency is the currencies row flagged main_currency, else config money.defaultCurrency:
+ * the same source the markup page labels markup_fixed with (ApaczkaShippingRowsPage), and the
+ * same row the host CurrencyService::getMainCurrency() reads. CurrencyService itself is not used:
+ * it does not exist outside the Coreshop host (standalone package tests).
+ */
+final class PlnToMainCurrency
+{
+    private const string PLN = 'PLN';
+
+    /**
+     * @return int|null minor units of the main currency; null when PLN has no row or no rate above 0
+     */
+    public function convert(int $grosze): ?int
+    {
+        if ($this->mainCurrencyCode() === self::PLN) {
+            return $grosze;
+        }
+
+        $pln = Currency::query()->where('code', self::PLN)->first();
+
+        if (!$pln instanceof Currency || (float) $pln->exchange_rate <= 0) {
+            return null;
+        }
+
+        return (int) round($grosze * (float) $pln->exchange_rate);
+    }
+
+    public function mainCurrencyCode(): string
+    {
+        $code = Currency::query()->where('main_currency', true)->value('code');
+
+        return strtoupper(is_string($code) && $code !== '' ? $code : (string) config('money.defaultCurrency', 'EUR'));
+    }
+}

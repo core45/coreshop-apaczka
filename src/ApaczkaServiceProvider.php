@@ -8,6 +8,7 @@ use Core45\Apaczka\Console\SyncPointsCommand;
 use Core45\Apaczka\Console\SyncServicesCommand;
 use Core45\Apaczka\Filament\ApaczkaPlugin;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
+use Core45\Apaczka\Pricing\ApaczkaPriceQuoter;
 use Core45\Shipping\ShippingHandlerRegistry;
 use Filament\Panel;
 use Illuminate\Support\ServiceProvider;
@@ -17,6 +18,9 @@ final class ApaczkaServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/apaczka.php', 'apaczka');
+
+        // Scoped: the quote time budget belongs to one request or job (reset under Octane and queues).
+        $this->app->scoped(ApaczkaPriceQuoter::class);
 
         // register(), not boot(): Filament builds its panels during FilamentServiceProvider::boot(),
         // so the callback must exist before any provider boots (same as coreshop-inpost).
