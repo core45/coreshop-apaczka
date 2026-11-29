@@ -7,12 +7,12 @@ use Core45\Apaczka\Models\ApaczkaPoint;
 use Core45\Apaczka\Services\ApaczkaServiceData;
 use Core45\Shipping\DeliveryPoint;
 
-function lockerHandler(string $pointsType = 'INPOST'): ApaczkaServiceHandler
+function apaczkaLockerHandler(string $pointsType = 'INPOST'): ApaczkaServiceHandler
 {
     return new ApaczkaServiceHandler(new ApaczkaServiceData('30', 'InPost Paczkomat', 'INPOST', true, false, false, true, true, false, true, $pointsType));
 }
 
-function storePoint(string $code, array $attributes = []): ApaczkaPoint
+function apaczkaStorePoint(string $code, array $attributes = []): ApaczkaPoint
 {
     return ApaczkaPoint::query()->create([
         'points_type' => 'INPOST',
@@ -31,11 +31,11 @@ function storePoint(string $code, array $attributes = []): ApaczkaPoint
 }
 
 it('resolves an operating point with its cash on delivery flag', function (): void {
-    storePoint('KRA01');
-    storePoint('KRA02', ['cod' => false]);
+    apaczkaStorePoint('KRA01');
+    apaczkaStorePoint('KRA02', ['cod' => false]);
 
-    $point = lockerHandler()->resolvePoint('KRA01');
-    $noCod = lockerHandler()->resolvePoint('KRA02');
+    $point = apaczkaLockerHandler()->resolvePoint('KRA01');
+    $noCod = apaczkaLockerHandler()->resolvePoint('KRA02');
 
     expect($point)->toBeInstanceOf(DeliveryPoint::class)
         ->and($point->handler)->toBe('apaczka_30')
@@ -52,12 +52,12 @@ it('resolves an operating point with its cash on delivery flag', function (): vo
 });
 
 it('returns null for an unknown, other-type or not operating point', function (): void {
-    storePoint('GONE', ['operating' => false]);
-    storePoint('DPD1', ['points_type' => 'DPD']);
+    apaczkaStorePoint('GONE', ['operating' => false]);
+    apaczkaStorePoint('DPD1', ['points_type' => 'DPD']);
 
-    expect(lockerHandler()->resolvePoint('NOPE'))->toBeNull()
-        ->and(lockerHandler()->resolvePoint('GONE'))->toBeNull()
-        ->and(lockerHandler()->resolvePoint('DPD1'))->toBeNull()
-        ->and(lockerHandler()->resolvePoint('  '))->toBeNull()
-        ->and(lockerHandler('')->resolvePoint('DPD1'))->toBeNull();
+    expect(apaczkaLockerHandler()->resolvePoint('NOPE'))->toBeNull()
+        ->and(apaczkaLockerHandler()->resolvePoint('GONE'))->toBeNull()
+        ->and(apaczkaLockerHandler()->resolvePoint('DPD1'))->toBeNull()
+        ->and(apaczkaLockerHandler()->resolvePoint('  '))->toBeNull()
+        ->and(apaczkaLockerHandler('')->resolvePoint('DPD1'))->toBeNull();
 });

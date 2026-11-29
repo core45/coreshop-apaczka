@@ -115,15 +115,23 @@ final readonly class PointsSynchronizer
 
     private function record(string $pointsType, int $count, int $previousCount, bool $shrunk): void
     {
+        $entry = SystemSetting::query()->where('key', self::SETTING_KEY)->first();
+        $stored = $entry instanceof SystemSetting ? json_decode((string) $entry->value, true) : null;
+        $types = is_array($stored) && is_array($stored['types'] ?? null) ? $stored['types'] : [];
+        $syncedAt = now()->toIso8601String();
+
+        $types[$pointsType] = ['count' => $count, 'previous_count' => $previousCount, 'synced_at' => $syncedAt, 'shrunk' => $shrunk];
+
         SystemSetting::query()->updateOrCreate(
             ['key' => self::SETTING_KEY],
             [
                 'name' => 'Apaczka last points sync',
-                'value' => json_encode(['count' => $count, 'previous_count' => $previousCount, 'synced_at' => now()->toIso8601String(), 'points_type' => $pointsType, 'shrunk' => $shrunk], JSON_THROW_ON_ERROR),
+                'value' => json_encode(['count' => $count, 'previous_count' => $previousCount, 'synced_at' => $syncedAt, 'points_type' => $pointsType, 'shrunk' => $shrunk, 'types' => $types], JSON_THROW_ON_ERROR),
                 'description' => 'Written by apaczka:sync-points (core45/coreshop-apaczka); read by the doctor.',
             ],
         );
 
+        // SystemSettingsDBServiceProvider caches every row under this key.
         Cache::forget('system-settings');
     }
 }

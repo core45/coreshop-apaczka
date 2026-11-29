@@ -16,7 +16,7 @@ beforeEach(function (): void {
     ApaczkaTesting::configure();
 });
 
-function fakePoints(string $type, array $points, int $status = 200): void
+function apaczkaFakePoints(string $type, array $points, int $status = 200): void
 {
     // A fresh factory: the first matching fake of a factory always wins.
     Http::swap(new Factory);
@@ -28,7 +28,7 @@ function fakePoints(string $type, array $points, int $status = 200): void
     ], $status)]);
 }
 
-function apiPoint(string|int $id, array $overrides = []): array
+function apaczkaApiPoint(string|int $id, array $overrides = []): array
 {
     return [
         'type' => 'INPOST',
@@ -40,19 +40,19 @@ function apiPoint(string|int $id, array $overrides = []): array
     ];
 }
 
-function pointsOf(array $ids, array $overrides = []): array
+function apaczkaPointsOf(array $ids, array $overrides = []): array
 {
     $ids = array_map(strval(...), $ids);
     // The API returns a 1-indexed object map.
     $points = [];
     foreach (array_values($ids) as $index => $id) {
-        $points[$index + 1] = apiPoint($id, $overrides);
+        $points[$index + 1] = apaczkaApiPoint($id, $overrides);
     }
 
     return $points;
 }
 
-function boundService(string $id, ?string $pointsType): ApaczkaService
+function apaczkaBoundService(string $id, ?string $pointsType): ApaczkaService
 {
     $service = ApaczkaService::query()->create(['service_id' => $id, 'name' => "Service {$id}", 'supplier' => 'X', 'door_to_point' => $pointsType !== null, 'points_type' => $pointsType]);
     Shipping::factory()->withName("Row {$id}")->create(['handler' => "apaczka_{$id}"]);
@@ -61,11 +61,11 @@ function boundService(string $id, ?string $pointsType): ApaczkaService
 }
 
 it('upserts the points of a bound service type', function (): void {
-    fakePoints('INPOST', pointsOf(['P1', 'P2']));
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(['P1', 'P2']));
 
     expect(app(PointsSynchronizer::class)->sync('INPOST'))->toBe(2);
 
-    fakePoints('INPOST', [1 => apiPoint('P1', ['name' => 'Renamed', 'option_cod' => false]), 2 => apiPoint('P2')]);
+    apaczkaFakePoints('INPOST', [1 => apaczkaApiPoint('P1', ['name' => 'Renamed', 'option_cod' => false]), 2 => apaczkaApiPoint('P2')]);
     app(PointsSynchronizer::class)->sync('INPOST');
 
     $first = ApaczkaPoint::query()->where('code', 'P1')->sole();
@@ -79,10 +79,10 @@ it('upserts the points of a bound service type', function (): void {
 });
 
 it('marks points missing from the latest list as not operating', function (): void {
-    fakePoints('INPOST', pointsOf(['P1', 'P2', 'P3']));
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(['P1', 'P2', 'P3']));
     app(PointsSynchronizer::class)->sync('INPOST');
 
-    fakePoints('INPOST', pointsOf(['P1', 'P2']));
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(['P1', 'P2']));
     app(PointsSynchronizer::class)->sync('INPOST');
 
     $gone = ApaczkaPoint::query()->where('code', 'P3')->sole();
@@ -90,7 +90,7 @@ it('marks points missing from the latest list as not operating', function (): vo
         ->and($gone->missing_since)->not->toBeNull()
         ->and(ApaczkaPoint::query()->where('code', 'P1')->sole()->operating)->toBeTrue();
 
-    fakePoints('INPOST', pointsOf(['P1', 'P2', 'P3']));
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(['P1', 'P2', 'P3']));
     app(PointsSynchronizer::class)->sync('INPOST');
 
     $back = $gone->refresh();
@@ -98,14 +98,14 @@ it('marks points missing from the latest list as not operating', function (): vo
 });
 
 it('keeps points operating when the list is empty or under half the previous count', function (): void {
-    fakePoints('INPOST', pointsOf(range(1, 10)));
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(range(1, 10)));
     app(PointsSynchronizer::class)->sync('INPOST');
 
-    fakePoints('INPOST', []);
+    apaczkaFakePoints('INPOST', []);
     app(PointsSynchronizer::class)->sync('INPOST');
     expect(ApaczkaPoint::query()->where('operating', true)->count())->toBe(10);
 
-    fakePoints('INPOST', pointsOf(range(1, 4)));
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(range(1, 4)));
     app(PointsSynchronizer::class)->sync('INPOST');
     expect(ApaczkaPoint::query()->where('operating', true)->count())->toBe(10);
 
@@ -113,16 +113,16 @@ it('keeps points operating when the list is empty or under half the previous cou
     expect($recorded)->toMatchArray(['count' => 4, 'previous_count' => 10, 'points_type' => 'INPOST', 'shrunk' => true])
         ->and($recorded['synced_at'])->not->toBeEmpty();
 
-    fakePoints('INPOST', pointsOf(range(1, 6)));
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(range(1, 6)));
     app(PointsSynchronizer::class)->sync('INPOST');
     expect(ApaczkaPoint::query()->where('operating', true)->count())->toBe(6);
 });
 
 it('syncs only the points types of services bound to shipping rows', function (): void {
-    boundService('30', 'INPOST');
+    apaczkaBoundService('30', 'INPOST');
     ApaczkaService::query()->create(['service_id' => '31', 'name' => 'Unbound', 'supplier' => 'X', 'door_to_point' => true, 'points_type' => 'DPD']);
-    boundService('21', null);
-    fakePoints('INPOST', pointsOf(['P1']));
+    apaczkaBoundService('21', null);
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(['P1']));
 
     $this->artisan('apaczka:sync-points')->assertSuccessful();
 
@@ -132,15 +132,30 @@ it('syncs only the points types of services bound to shipping rows', function ()
 });
 
 it('keeps existing points when the API call fails', function (): void {
-    fakePoints('INPOST', pointsOf(['P1', 'P2']));
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(['P1', 'P2']));
     app(PointsSynchronizer::class)->sync('INPOST');
 
-    fakePoints('INPOST', [], 500);
+    apaczkaFakePoints('INPOST', [], 500);
 
     expect(fn () => app(PointsSynchronizer::class)->sync('INPOST'))->toThrow(ApaczkaException::class)
         ->and(ApaczkaPoint::query()->where('operating', true)->count())->toBe(2);
 
-    boundService('30', 'INPOST');
+    apaczkaBoundService('30', 'INPOST');
     $this->artisan('apaczka:sync-points')->assertFailed();
     expect(ApaczkaPoint::query()->where('operating', true)->count())->toBe(2);
+});
+
+it('keeps a shrink of one type visible after a healthy sync of another', function (): void {
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(range(1, 10)));
+    app(PointsSynchronizer::class)->sync('INPOST');
+    apaczkaFakePoints('INPOST', apaczkaPointsOf(range(1, 3)));
+    app(PointsSynchronizer::class)->sync('INPOST');
+    apaczkaFakePoints('DPD', apaczkaPointsOf(['D1', 'D2'], ['type' => 'DPD']));
+    app(PointsSynchronizer::class)->sync('DPD');
+
+    $recorded = json_decode((string) SystemSetting::query()->where('key', 'apaczka.points_sync')->value('value'), true);
+    expect($recorded['points_type'])->toBe('DPD')
+        ->and($recorded['shrunk'])->toBeFalse()
+        ->and($recorded['types']['INPOST'])->toMatchArray(['count' => 3, 'previous_count' => 10, 'shrunk' => true])
+        ->and($recorded['types']['DPD'])->toMatchArray(['count' => 2, 'shrunk' => false]);
 });
