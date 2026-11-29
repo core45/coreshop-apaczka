@@ -68,6 +68,8 @@ function handoverTestSentOrderIds(): array
 }
 
 it('streams one handover protocol PDF for the selected shipments', function (): void {
+    // 00:30 on 2 December in Poland: the protocol is named after the Polish date.
+    Carbon::setTestNow('2026-12-01 23:30:00');
     Http::fake([ApaczkaTesting::url('turn_in/') => Http::response(['status' => 200, 'message' => '', 'response' => ['turn_in' => base64_encode('%PDF-1.4 turn in')]])]);
     $this->actingAs(ShipmentTesting::staff());
     $first = handoverTestShipment(['external_id' => '9001']);
@@ -83,9 +85,9 @@ it('streams one handover protocol PDF for the selected shipments', function (): 
         ->assertCanNotSeeTableRecords([$return, $inpost, $lookalike])
         ->selectTableRecords([$second, $first, $cancelled, $unsent])
         ->callAction(TestAction::make('handoverProtocol')->table()->bulk())
-        ->assertFileDownloaded('apaczka-turn-in-2026-12-01.pdf', '%PDF-1.4 turn in', 'application/pdf');
+        ->assertFileDownloaded('apaczka-turn-in-2026-12-02.pdf', '%PDF-1.4 turn in', 'application/pdf');
 
-    expect(handoverTestSentOrderIds())->toBe([['9001', '9002']]);
+    expect(handoverTestSentOrderIds())->toBe([[9001, 9002]]);
 });
 
 it('hides the page without shipment access', function (): void {
@@ -109,7 +111,7 @@ it('reports an Apaczka refusal as a notification', function (): void {
         ->assertNotified(handoverTestRefusal('Order 9001 cannot be turned in'))
         ->assertNoFileDownloaded();
 
-    expect(handoverTestSentOrderIds())->toBe([['9001']]);
+    expect(handoverTestSentOrderIds())->toBe([[9001]]);
 });
 
 it('refuses a handover protocol for more than 100 shipments or for a parcel the user may not print', function (): void {
@@ -202,4 +204,23 @@ it('shows a refused adoption as a notification and keeps the row waiting', funct
 
     expect($shipment->fresh()->external_id)->toBeNull()
         ->and(SendRecovery::hasUnknownOutcome($shipment->fresh()))->toBeTrue();
+});
+
+it('shows the operator message when the recorded order cannot be adopted now', function (): void {
+    $shipment = handoverTestUnknownOutcome();
+    SendRecovery::recordSent($shipment, '9010', 'WB9010');
+    Http::fake([ApaczkaTesting::url('order/9010/') => static fn () => throw new RuntimeException('Unexpected client failure')]);
+    $this->travel(ShipmentService::STUCK_AFTER_MINUTES + 1)->minutes();
+    $this->actingAs(ShipmentTesting::staff());
+
+    Livewire::test(ApaczkaShipmentsPage::class)
+        ->callAction(TestAction::make('adoptApaczkaOrder')->table($shipment), ['order_id' => '9010'])
+        ->assertNotified(Notification::make()
+            ->title(__('apaczka::shipments.recovery.failed'))
+            ->body(__('apaczka::shipments.errors.outcome_unknown', ['shipment' => $shipment->id]))
+            ->danger()
+            ->persistent());
+
+    expect($shipment->fresh()->external_id)->toBeNull()
+        ->and(SendRecovery::knownOrderId($shipment->fresh()))->toBe('9010');
 });

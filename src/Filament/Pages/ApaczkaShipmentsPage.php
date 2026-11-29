@@ -10,6 +10,7 @@ use Core45\Apaczka\Api\ApaczkaClient;
 use Core45\Apaczka\Api\ApaczkaException;
 use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
 use Core45\Apaczka\Shipments\SendRecovery;
+use Core45\Shipping\Contracts\ProvidesOperatorMessage;
 use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 use Core45\Shipping\Models\Shipment;
@@ -49,6 +50,9 @@ final class ApaczkaShipmentsPage extends Page implements HasTable
 
     /** The most parcels one handover protocol covers. */
     public const int MAX_HANDOVER_SHIPMENTS = 100;
+
+    /** The protocol file is named after the day the courier takes the parcels, in Poland. */
+    private const string PROTOCOL_TIMEZONE = 'Europe/Warsaw';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTruck;
 
@@ -258,7 +262,7 @@ final class ApaczkaShipmentsPage extends Page implements HasTable
             static function () use ($pdf): void {
                 echo $pdf;
             },
-            'apaczka-turn-in-'.now()->format('Y-m-d').'.pdf',
+            'apaczka-turn-in-'.now(self::PROTOCOL_TIMEZONE)->format('Y-m-d').'.pdf',
             ['Content-Type' => 'application/pdf', 'Cache-Control' => 'no-store'],
         );
     }
@@ -279,7 +283,11 @@ final class ApaczkaShipmentsPage extends Page implements HasTable
             return false;
         } catch (Throwable $exception) {
             Log::error('Apaczka shipment could not be resolved from the panel.', ['shipment' => $record->id, 'exception' => $exception::class, 'message' => mb_substr($exception->getMessage(), 0, 500)]);
-            self::notifyFailure(__('apaczka::shipments.recovery.failed'), __('apaczka::shipments.recovery.unexpected'));
+            // An exception that says what the owner should do (ApaczkaSendOutcomeUnknown) is shown as is.
+            self::notifyFailure(
+                __('apaczka::shipments.recovery.failed'),
+                $exception instanceof ProvidesOperatorMessage ? $exception->operatorMessage() : __('apaczka::shipments.recovery.unexpected'),
+            );
 
             return false;
         }

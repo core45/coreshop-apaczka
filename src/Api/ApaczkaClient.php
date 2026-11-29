@@ -122,13 +122,26 @@ final class ApaczkaClient
     }
 
     /**
-     * The handover protocol PDF bytes.
+     * The handover protocol PDF bytes. Apaczka order ids are numbers, and turn_in/ takes them as
+     * JSON integers ({"order_ids":[123,456]}).
      *
      * @param  list<string>  $orderIds
+     *
+     * @throws ApaczkaException when an id is not a number (nothing is sent)
      */
     public function turnIn(array $orderIds): string
     {
-        return $this->decodePdf($this->call('turn_in', ['order_ids' => $orderIds]), 'turn_in');
+        $ids = [];
+
+        foreach ($orderIds as $orderId) {
+            if (!ctype_digit($orderId)) {
+                throw ApaczkaException::refused((string) __('apaczka::shipments.errors.invalid_order_id'), 0);
+            }
+
+            $ids[] = (int) $orderId;
+        }
+
+        return $this->decodePdf($this->call('turn_in', ['order_ids' => $ids]), 'turn_in');
     }
 
     /**

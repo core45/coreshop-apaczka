@@ -153,6 +153,16 @@ it('encodes a payloadless call as an empty JSON object and signs that string', f
     });
 });
 
+it('sends the turn_in order ids as integers and refuses an id that is not a number', function (): void {
+    Http::fake([ApaczkaTesting::url('turn_in/') => Http::response(['status' => 200, 'response' => ['turn_in' => base64_encode('%PDF-1.4 t')]])]);
+
+    expect((new ApaczkaClient)->turnIn(['9001', '9002']))->toBe('%PDF-1.4 t');
+    Http::assertSent(static fn (Request $request): bool => $request['request'] === '{"order_ids":[9001,9002]}');
+
+    expect(fn () => (new ApaczkaClient)->turnIn(['9001', '12a']))->toThrow(ApaczkaException::class, __('apaczka::shipments.errors.invalid_order_id'));
+    Http::assertSentCount(1);
+});
+
 it('decodes the waybill PDF bytes', function (): void {
     Http::fake([ApaczkaTesting::url('waybill/55/') => Http::response(['status' => 200, 'response' => ['waybill' => base64_encode('%PDF-1.4 x')]])]);
 

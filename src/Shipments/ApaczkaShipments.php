@@ -158,7 +158,10 @@ final readonly class ApaczkaShipments
      * stand in. Null when the row knows no such order.
      *
      * @throws ApaczkaSendOutcomeUnknown when the read fails in any other way: the order exists, so
-     *                                   the row keeps it and the owner adopts it
+     *                                   the row keeps it and the owner adopts it. This covers a
+     *                                   failure of result() on an odd answer too, since it runs
+     *                                   inside the same try: never a definite failure that would
+     *                                   free the line for a second order.
      */
     public function knownOrderResult(Shipment $shipment): ?ShipmentResult
     {
