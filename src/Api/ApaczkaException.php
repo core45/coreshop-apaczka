@@ -27,11 +27,30 @@ final class ApaczkaException extends RuntimeException
     }
 
     /**
-     * No usable answer (connection failure or timeout): safe to retry.
+     * No usable answer (connection failure or timeout): the outcome is unknown.
      */
     public static function unreachable(): self
     {
         return new self((string) __('apaczka::messages.errors.unreachable'), 0, true);
+    }
+
+    /**
+     * The request was sent but the answer is a gateway error (HTTP 5xx) or not Apaczka's JSON:
+     * the outcome is unknown.
+     */
+    public static function unknownOutcome(int $httpStatus): self
+    {
+        return new self("Apaczka returned an unusable answer (HTTP {$httpStatus}).", $httpStatus, true);
+    }
+
+    /**
+     * True when the request may or may not have been executed (timeout, 5xx, unparseable body).
+     * A non-idempotent call such as order_send must then not be treated as refused.
+     * False only for a parsed Apaczka error response.
+     */
+    public function outcomeUnknown(): bool
+    {
+        return $this->transient;
     }
 
     public static function notConfigured(): self

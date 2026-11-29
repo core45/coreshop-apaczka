@@ -60,6 +60,7 @@ it('throws the Apaczka message when the body status is not 200', function (): vo
         $this->fail('Expected an ApaczkaException.');
     } catch (ApaczkaException $e) {
         expect($e->getMessage())->toBe('Błędny kod pocztowy')
+            ->and($e->outcomeUnknown())->toBeFalse()
             ->and($e->getCode())->toBe(400)
             ->and($e->transient)->toBeFalse();
     }
@@ -68,10 +69,9 @@ it('throws the Apaczka message when the body status is not 200', function (): vo
 it('cuts the Apaczka message to 500 characters', function (): void {
     Http::fake([ApaczkaTesting::url('order_send/') => Http::response(['status' => 400, 'message' => str_repeat('a', 900)])]);
 
-    expect(fn () => (new ApaczkaClient)->orderSend([]))->toThrow(ApaczkaException::class);
-
     try {
         (new ApaczkaClient)->orderSend([]);
+        $this->fail('Expected an ApaczkaException.');
     } catch (ApaczkaException $e) {
         expect(mb_strlen($e->getMessage()))->toBe(500);
     }
@@ -84,24 +84,46 @@ it('marks a connection failure as transient', function (): void {
         (new ApaczkaClient)->me();
         $this->fail('Expected an ApaczkaException.');
     } catch (ApaczkaException $e) {
-        expect($e->transient)->toBeTrue();
+        expect($e->transient)->toBeTrue()->and($e->outcomeUnknown())->toBeTrue();
     }
 });
+
+it('treats an HTTP 5xx or a non-JSON body as an unknown outcome', function (Closure $response): void {
+    Http::fake([ApaczkaTesting::url('order_send/') => $response]);
+
+    try {
+        (new ApaczkaClient)->orderSend(['service_id' => '21']);
+        $this->fail('Expected an ApaczkaException.');
+    } catch (ApaczkaException $e) {
+        expect($e->outcomeUnknown())->toBeTrue()->and($e->transient)->toBeTrue();
+    }
+})->with([
+    'gateway 502 with html' => [fn () => Http::response('<html>Bad Gateway</html>', 502)],
+    'server 500 with a json error' => [fn () => Http::response(['status' => 500, 'message' => 'boom'], 500)],
+    '200 with a non-json body' => [fn () => Http::response('OK', 200)],
+    '200 json without status' => [fn () => Http::response(['foo' => 'bar'], 200)],
+]);
 
 it('never puts the secret in an exception or a log line', function (): void {
     Log::spy();
     Http::fake([
-        ApaczkaTesting::url('order_send/') => Http::response(['status' => 400, 'message' => 'Bad request']),
+        ApaczkaTesting::url('order_send/') => Http::response(['status' => 400, 'message' => 'Bad key '.ApaczkaTesting::APP_SECRET.' given']),
         ApaczkaTesting::url('me/') => fn () => throw new ConnectionException('timeout'),
     ]);
+
+    $caught = 0;
 
     foreach ([fn () => (new ApaczkaClient)->orderSend(['service_id' => '21']), fn () => (new ApaczkaClient)->me()] as $call) {
         try {
             $call();
         } catch (ApaczkaException $e) {
-            expect((string) $e)->not->toContain(ApaczkaTesting::APP_SECRET);
+            $caught++;
+            expect($e->getMessage())->not->toContain(ApaczkaTesting::APP_SECRET)
+                ->and((string) $e)->not->toContain(ApaczkaTesting::APP_SECRET);
         }
     }
+
+    expect($caught)->toBe(2);
 
     Log::shouldNotHaveReceived('error');
     Log::shouldNotHaveReceived('warning');
@@ -114,6 +136,21 @@ it('refuses to call without credentials', function (): void {
         ->and(fn () => (new ApaczkaClient)->me())->toThrow(ApaczkaException::class);
 
     Http::assertNothingSent();
+});
+
+it('encodes a payloadless call as an empty JSON object and signs that string', function (): void {
+    Carbon::setTestNow('2026-11-29 12:00:00');
+    Http::fake([ApaczkaTesting::url('waybill/55/') => Http::response(['status' => 200, 'response' => ['waybill' => base64_encode('%PDF')]])]);
+
+    (new ApaczkaClient)->waybill('55');
+
+    Http::assertSent(function (Request $request): bool {
+        $data = $request->data();
+        $expires = Carbon::now()->addSeconds(300)->getTimestamp();
+
+        return $data['request'] === '{}'
+            && $data['signature'] === ApaczkaSigner::sign(ApaczkaTesting::APP_ID, 'waybill/55/', '{}', $expires, ApaczkaTesting::APP_SECRET);
+    });
 });
 
 it('decodes the waybill PDF bytes', function (): void {

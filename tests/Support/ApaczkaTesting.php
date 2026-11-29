@@ -26,7 +26,6 @@ final class ApaczkaTesting
             'apaczka.app_id' => $credentials ? self::APP_ID : null,
             'apaczka.app_secret' => $credentials ? self::APP_SECRET : null,
             'apaczka.sandbox' => $sandbox,
-            'system-settings' => [],
         ]);
     }
 

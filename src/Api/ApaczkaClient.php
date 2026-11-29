@@ -6,6 +6,7 @@ namespace Core45\Apaczka\Api;
 
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use stdClass;
 
 /**
  * Signed client for the Apaczka API v2. The request JSON is encoded once; that exact string is
@@ -31,7 +32,7 @@ final class ApaczkaClient
         }
 
         $route = rtrim($route, '/').'/';
-        $json = json_encode($request, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $json = json_encode($request === [] ? new stdClass : $request, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $expires = now()->addSeconds((int) config('apaczka.expires_seconds', 300))->getTimestamp();
         $appId = (string) config('apaczka.app_id');
 
@@ -50,14 +51,17 @@ final class ApaczkaClient
         }
 
         $body = $response->json();
-        $status = is_array($body) ? (int) ($body['status'] ?? 0) : 0;
+
+        if ($response->status() >= 500 || !is_array($body) || !isset($body['status'])) {
+            throw ApaczkaException::unknownOutcome($response->status());
+        }
+
+        $status = (int) $body['status'];
 
         if ($status !== 200) {
-            $message = is_array($body) && is_string($body['message'] ?? null) && $body['message'] !== ''
-                ? $body['message']
-                : 'HTTP '.$response->status();
+            $message = is_string($body['message'] ?? null) && $body['message'] !== '' ? $body['message'] : 'Apaczka refused the request.';
 
-            throw ApaczkaException::refused($message, $status !== 0 ? $status : $response->status());
+            throw ApaczkaException::refused(str_replace((string) config('apaczka.app_secret'), '***', $message), $status);
         }
 
         $payload = $body['response'] ?? [];
