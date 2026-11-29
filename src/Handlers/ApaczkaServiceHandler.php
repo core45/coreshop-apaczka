@@ -23,6 +23,7 @@ use Core45\Shipping\Contracts\Capabilities\QuotesShippingPrices;
 use Core45\Shipping\Contracts\Capabilities\TracksShipments;
 use Core45\Shipping\Contracts\ShippingHandler;
 use Core45\Shipping\DeliveryPoint;
+use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 use Core45\Shipping\Models\Shipment;
 use Core45\Shipping\Pricing\Parcel;
@@ -175,9 +176,11 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
 
     /**
      * tracking/{waybill}/ in production. The sandbox has no tracking/, and a shipment without a
-     * waybill yet has nothing to track there, so both read order/{id}/ instead: its one status
-     * becomes an event only when it differs from the stored carrier status (it has no time of
-     * its own), so repeated polls add no history.
+     * waybill yet has nothing to track there, so both read order/{id}/ instead. Its one status has
+     * no time of its own and is stamped with the poll time, which shipping-core reads as the
+     * newest event; so it becomes an event only when it moves the shipment to a later stage.
+     * A lagging answer (a push already moved the row on) is dropped and cannot mask later
+     * pushes, and repeated polls add no history.
      *
      * @throws ShipmentOperationFailed
      */
@@ -208,9 +211,10 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
 
         $order = is_array($response['order'] ?? null) ? $response['order'] : $response;
         $status = self::scalar($order['status'] ?? null);
-        $events = $status === null || $status === $shipment->carrier_status
-            ? []
-            : [new TrackingEvent($status, CarbonImmutable::now(), ApaczkaStatusMap::map($status), ['source' => 'order', 'status' => $status])];
+        $mapped = $status === null ? null : ApaczkaStatusMap::map($status);
+        $events = $status !== null && $mapped instanceof ShipmentStatus && self::stage($mapped) > self::stage($shipment->status)
+            ? [new TrackingEvent($status, CarbonImmutable::now(), $mapped, ['source' => 'order', 'status' => $status])]
+            : [];
 
         return new TrackingResult($events, self::scalar($order['waybill_number'] ?? null));
     }
@@ -307,6 +311,20 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
         }
 
         return $events;
+    }
+
+    /**
+     * Delivery progress, for the forward-only order/{id}/ fallback. Final statuses rank last.
+     */
+    private static function stage(ShipmentStatus $status): int
+    {
+        return match ($status) {
+            ShipmentStatus::Created => 0,
+            ShipmentStatus::Confirmed => 1,
+            ShipmentStatus::InTransit => 2,
+            ShipmentStatus::ReadyForPickup => 3,
+            ShipmentStatus::Delivered, ShipmentStatus::Returned, ShipmentStatus::Cancelled, ShipmentStatus::Failed => 4,
+        };
     }
 
     private static function scalar(mixed $value): ?string

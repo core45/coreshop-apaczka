@@ -29,7 +29,8 @@ use Throwable;
  *    checked over the exact response text of the raw body (RawJsonField), never a re-encoded
  *    value. The official SDK signs json_encode() of the decoded response (unescaped unicode and
  *    slashes) instead; that form is accepted too until a captured push settles which one Apaczka
- *    uses. A missing, wrong or unreadable signature answers 401 and changes nothing.
+ *    uses. A missing, wrong or unreadable signature answers 400 (as the API docs say) and
+ *    changes nothing; a body over MAX_BODY_BYTES answers 413 before it is read.
  * 3. Only the verified text is decoded and applied: its orderNumber selects our Apaczka shipment
  *    by external id, and its statuses go through ShipmentService::applyTracking(), which records
  *    each event once, so Apaczka's redelivery is harmless.
@@ -42,6 +43,9 @@ final class ApaczkaWebhookController
 {
     private const int SDK_FLAGS = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS;
 
+    /** Bytes; a status push is a few kilobytes, so anything larger is refused before it is scanned. */
+    public const int MAX_BODY_BYTES = 65536;
+
     public function __invoke(Request $request, string $secret): JsonResponse
     {
         $expected = WebhookSecret::path();
@@ -50,10 +54,14 @@ final class ApaczkaWebhookController
             abort(404);
         }
 
+        if ((int) $request->headers->get('Content-Length', '0') > self::MAX_BODY_BYTES || strlen($request->getContent()) > self::MAX_BODY_BYTES) {
+            return new JsonResponse(['status' => 'payload too large'], 413);
+        }
+
         [$response, $signature] = self::signedParts($request);
 
         if ($response === null || $signature === null || !self::verified($response, $signature)) {
-            return new JsonResponse(['status' => 'invalid signature'], 401);
+            return new JsonResponse(['status' => 'invalid signature'], 400);
         }
 
         try {

@@ -65,28 +65,41 @@ final class ApaczkaServiceProvider extends ServiceProvider
     }
 
     /**
-     * Service sync, points sync and tracking refresh, at config('apaczka.schedule.*') (an invalid
-     * expression falls back to the package default). Each runs on one server, never twice at
-     * once, and only while the credentials are set. The overlap lock expires well before the next
+     * Service sync, points sync and tracking refresh, at config('apaczka.schedule.*'). An invalid
+     * expression (a published config edited by hand) falls back to the package config file's own
+     * value, so the config file stays the one source of the defaults. Each runs on one server,
+     * never twice at once, and only while the credentials are set. The overlap lock expires well before the next
      * run (180 minutes for the daily syncs, 60 for the refresh), so one crashed run never blocks
      * the following ones.
      */
     public function scheduleCommands(Schedule $schedule): void
     {
         $commands = [
-            SyncServicesCommand::NAME => ['services', '20 3 * * *', 180],
-            SyncPointsCommand::NAME => ['points', '40 3 * * *', 180],
-            RefreshShipmentsCommand::NAME => ['refresh', '25 */2 * * *', 60],
+            SyncServicesCommand::NAME => ['services', 180],
+            SyncPointsCommand::NAME => ['points', 180],
+            RefreshShipmentsCommand::NAME => ['refresh', 60],
         ];
 
-        foreach ($commands as $command => [$key, $default, $lockMinutes]) {
-            $cron = config('apaczka.schedule.'.$key);
-
+        foreach ($commands as $command => [$key, $lockMinutes]) {
             $schedule->command($command)
-                ->cron(is_string($cron) && CronExpression::isValidExpression(trim($cron)) ? trim($cron) : $default)
+                ->cron(self::cron($key))
                 ->when(ApaczkaClient::isConfigured(...))
                 ->withoutOverlapping($lockMinutes)
                 ->onOneServer();
         }
+    }
+
+    private static function cron(string $key): string
+    {
+        $configured = config('apaczka.schedule.'.$key);
+
+        if (is_string($configured) && CronExpression::isValidExpression(trim($configured))) {
+            return trim($configured);
+        }
+
+        $defaults = require __DIR__.'/../config/apaczka.php';
+        $default = is_array($defaults) && is_array($defaults['schedule'] ?? null) ? ($defaults['schedule'][$key] ?? null) : null;
+
+        return is_string($default) ? $default : '';
     }
 }

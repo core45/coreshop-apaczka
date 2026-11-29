@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
 use Core45\Apaczka\Services\ApaczkaServiceData;
+use Core45\Apaczka\Support\WebhookSecret;
 use Core45\Apaczka\Tests\Support\ApaczkaTesting;
 use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Models\Shipment;
@@ -111,6 +112,44 @@ it('polls tracking for open Apaczka shipments only', function (): void {
     config(['apaczka.tracking_url' => null]);
 
     expect(apaczkaTrackingHandler()->trackingUrl($open))->toBeNull();
+});
+
+it('drops a lagging order/{id}/ status so later pushes still apply', function (): void {
+    ApaczkaTesting::configure(sandbox: true);
+    Http::fake([ApaczkaTesting::url('order/9001/') => apaczkaTrackingAnswer(['order' => ['id' => 9001, 'status' => 'READY_TO_SEND', 'waybill_number' => 'WB9001']])]);
+    $shipment = apaczkaTrackingShipment('9001', ['status' => ShipmentStatus::InTransit, 'carrier_status' => 'ON_THE_WAY']);
+
+    $this->artisan('apaczka:refresh-shipments')->assertSuccessful();
+
+    expect($shipment->fresh()->status)->toBe(ShipmentStatus::InTransit)
+        ->and($shipment->fresh()->carrier_status)->toBe('ON_THE_WAY')
+        ->and(ShipmentEvent::query()->where('shipment_id', $shipment->id)->count())->toBe(0);
+
+    // A push from before the poll time still moves the shipment on.
+    $push = json_encode(['orderNumber' => '9001', 'statuses' => [['status' => 'READY_TO_PICKUP', 'updatedAt' => '2026-12-01T10:30:00']]], JSON_THROW_ON_ERROR);
+    $signature = hash_hmac('sha256', ApaczkaTesting::APP_ID.'::'.$push.':', ApaczkaTesting::APP_SECRET);
+
+    $this->call('POST', '/webhooks/apaczka/'.WebhookSecret::path(), [], [], [], ['CONTENT_TYPE' => 'application/json'], '{"signature":"'.$signature.'","response":'.$push.'}')->assertOk();
+
+    expect($shipment->fresh()->status)->toBe(ShipmentStatus::ReadyForPickup);
+});
+
+it('skips unfinished shipments with no news for apaczka.refresh.max_age_days', function (): void {
+    ApaczkaTesting::configure(sandbox: true);
+    config(['apaczka.refresh.max_age_days' => 45]);
+    Http::fake([ApaczkaTesting::url('order/*') => apaczkaTrackingAnswer(['order' => ['id' => 1, 'status' => 'NEW']])]);
+
+    $stale = apaczkaTrackingShipment('9001', ['created_at' => now()->subDays(60)]);
+    $recentEvent = apaczkaTrackingShipment('9002', ['created_at' => now()->subDays(60)]);
+    ShipmentEvent::query()->create(['shipment_id' => $recentEvent->id, 'carrier_status' => 'NEW', 'occurred_at' => now()->subDays(3), 'status' => ShipmentStatus::Created, 'payload' => [], 'is_local' => false]);
+    apaczkaTrackingShipment('9003', ['created_at' => now()->subDays(10)]);
+
+    $this->artisan('apaczka:refresh-shipments')
+        ->expectsOutputToContain('1 skipped')
+        ->assertSuccessful();
+
+    expect(apaczkaTrackingRoutes())->toBe(['order/9002/', 'order/9003/'])
+        ->and(ShipmentEvent::query()->where('shipment_id', $stale->id)->count())->toBe(0);
 });
 
 it('uses order/{id}/ in the sandbox', function (): void {

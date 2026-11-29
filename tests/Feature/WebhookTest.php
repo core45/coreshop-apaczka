@@ -146,20 +146,53 @@ it('records a repeated push once', function (): void {
         ->and($shipment->fresh()->status)->toBe(ShipmentStatus::InTransit);
 });
 
-it('answers 401 to a bad signature and changes nothing', function (): void {
+it('answers 400 to a bad signature and changes nothing', function (): void {
     $shipment = apaczkaWebhookShipment();
     $signed = apaczkaWebhookResponse([['ON_THE_WAY', '2026-12-01T12:15:00']]);
     $forged = apaczkaWebhookResponse([['DELIVERED', '2026-12-01T13:00:00']]);
 
-    apaczkaWebhookPost($this, $signed, signature: str_repeat('0', 64))->assertUnauthorized();
-    apaczkaWebhookPost($this, $forged, signature: apaczkaWebhookSign($signed))->assertUnauthorized();
-    apaczkaWebhookPostBody($this, '{"response":'.$signed.'}')->assertUnauthorized();
-    apaczkaWebhookPostBody($this, 'not json')->assertUnauthorized();
+    apaczkaWebhookPost($this, $signed, signature: str_repeat('0', 64))->assertStatus(400);
+    apaczkaWebhookPost($this, $forged, signature: apaczkaWebhookSign($signed))->assertStatus(400);
+    apaczkaWebhookPostBody($this, '{"response":'.$signed.'}')->assertStatus(400);
+    apaczkaWebhookPostBody($this, 'not json')->assertStatus(400);
     // A signed push with a second, forged response appended: json_decode would keep the last one.
-    apaczkaWebhookPostBody($this, '{"signature":"'.apaczkaWebhookSign($signed).'","response":'.$signed.',"response":'.$forged.'}')->assertUnauthorized();
+    apaczkaWebhookPostBody($this, '{"signature":"'.apaczkaWebhookSign($signed).'","response":'.$signed.',"response":'.$forged.'}')->assertStatus(400);
 
     expect($shipment->fresh()->status)->toBe(ShipmentStatus::Created)
         ->and(ShipmentEvent::query()->count())->toBe(0);
+});
+
+it('answers 413 to a body over 64 KiB before reading it', function (): void {
+    $shipment = apaczkaWebhookShipment();
+    $response = apaczkaWebhookResponse([['ON_THE_WAY', '2026-12-01T12:15:00']]);
+    $padded = substr_replace($response, str_repeat(' ', 70000), -1, 0);
+
+    apaczkaWebhookPost($this, $padded)->assertStatus(413);
+
+    expect($shipment->fresh()->status)->toBe(ShipmentStatus::Created)
+        ->and(ShipmentEvent::query()->count())->toBe(0);
+});
+
+it('answers 200 to a signed push for an unknown shipment and changes nothing', function (): void {
+    $shipment = apaczkaWebhookShipment();
+
+    apaczkaWebhookPost($this, apaczkaWebhookResponse([['DELIVERED', '2026-12-01T12:15:00']], '777777'))->assertOk();
+
+    expect($shipment->fresh()->status)->toBe(ShipmentStatus::Created)
+        ->and(ShipmentEvent::query()->count())->toBe(0);
+});
+
+it('keeps the status of a newer push when an older one arrives later', function (): void {
+    $shipment = apaczkaWebhookShipment();
+
+    apaczkaWebhookPost($this, apaczkaWebhookResponse([['READY_TO_PICKUP', '2026-12-02T10:00:00']]))->assertOk();
+    apaczkaWebhookPost($this, apaczkaWebhookResponse([['ON_THE_WAY', '2026-12-01T12:15:00']]))->assertOk();
+
+    $shipment->refresh();
+
+    expect($shipment->status)->toBe(ShipmentStatus::ReadyForPickup)
+        ->and($shipment->carrier_status)->toBe('READY_TO_PICKUP')
+        ->and(ShipmentEvent::query()->where('shipment_id', $shipment->id)->count())->toBe(2);
 });
 
 it('answers 404 to a wrong path secret', function (): void {

@@ -50,6 +50,12 @@ return [
 
     'tracking_url' => null,
 
+    // apaczka:refresh-shipments skips unfinished shipments with no news (creation or an event)
+    // for this many days, so a parcel stuck in an exception state is not polled forever.
+    'refresh' => [
+        'max_age_days' => 45,
+    ],
+
     // The owner confirms the privacy policy names Apaczka as a recipient of customer data.
     'privacy_confirmed' => (bool) env('APACZKA_PRIVACY_CONFIRMED', false),
 
