@@ -212,6 +212,8 @@ Switching `APACZKA_SANDBOX` changes the service ids. After a switch, run the syn
 
 Accept: none of the three ids is failed.
 
+Doctor id `apaczka.cod_capable` (warning): on-delivery payment is mapped for a bound service (Host adoption, Pair 17) whose synced service is not cash-on-delivery capable, so checkout never offers that payment for it. Run the sync again; if the service still shows no COD, ask the owner whether the Apaczka account offers it, or remove the service from `on_delivery_by_handler`.
+
 ## Bind the row
 
 `apaczka:install` binds one `shippings` row to the handler `apaczka_{service_id}` (or creates one) and gives it a zero markup row. It never runs migrations, never guesses the row or the service, and is idempotent.
@@ -327,7 +329,7 @@ Ask the owner for these values. They are business choices, not defaults to copy:
 - **Sender**: name, contact person (optional), street, postcode, city, country code, phone, email. Doctor id `apaczka.sender_incomplete` (error) lists the missing fields. Shipments cannot be created without them.
 - **Default pickup**: `SELF` (the shop drops parcels off) or `COURIER` (Apaczka sends a courier).
 - **Default parcel**: length, width, height (mm) and weight (g), used when a product has no dimensions or weight.
-- **Cash on delivery bank account**: the `bankaccount_id` registered in the Apaczka panel (preferred) or the account number. Doctor id `apaczka.cod_bank_account` (error) fails while a bound COD service is mapped to an on-delivery payment (Host adoption, Pair 17) and no account is set.
+- **Cash on delivery bank account**: the `bankaccount_id` registered in the Apaczka panel (preferred) or the account number, which must be a valid Polish NRB (26 digits) or IBAN (the page checks it with mod-97; a stored number that fails the check counts as none). Without an account no Apaczka handler offers cash on delivery. Doctor id `apaczka.cod_bank_account` (error) fails while a bound COD service is mapped to an on-delivery payment (Host adoption, Pair 17) and no account is set.
 - **COD limit per service**: the highest cash on delivery total in PLN for each COD service, from the owner's Apaczka contract. Doctor id `apaczka.cod_limit_default` (warning) lists services that still use the default from `APACZKA_COD_MAX_AMOUNT` (5 000,00 PLN unless changed).
 - **Label format**.
 
@@ -412,10 +414,10 @@ Report to the owner: the rows you bound or created (id, name, service) and wheth
 | Doctor `apaczka.bound_service_missing` | The bound service left the account, or the sandbox flag changed | Bind the row: re-bind with `--force` to an active service. |
 | Doctor `apaczka.doctor_failed` | A package table or column is missing | Migrations. |
 | A customer sees no Apaczka method | The row is inactive, has no zone rate for the country, or has no registered handler | `apaczka:install --dry-run` shows the row; zone rates and activation are the owner's. |
-| A customer sees the zone price instead of the live price | Apaczka did not answer in time, refused the parcel, or PLN has no exchange rate | Expected fallback. See `Live prices` in shipping-core INSTALL. |
+| A customer sees the zone price instead of the live price | Apaczka did not answer in time, refused the parcel, PLN has no exchange rate, the cart needs more than `apaczka.quote.max_parcels` (20) parcels, or the session asked for more than 20 fresh quotes in a minute | Expected fallback. See `Live prices` in shipping-core INSTALL. |
 | A customer sees no points in the picker | No operating points of the service's type | Points sync. |
 | A shipment says the receiver address is incomplete | An order placed with the old free-text field, or the host still writes free text | Enter the address on the order; check `apaczka.host.structured_address`. |
-| A shipment shows "outcome unknown" | `order_send/` timed out or answered without a usable body; Apaczka may or may not have created the order | Never resend blindly. The owner checks the Apaczka panel, then `php artisan apaczka:resolve-send` with `--order-id` (adopt the Apaczka order found there) or `--not-sent` (none exists). |
+| A shipment shows "outcome unknown" | `order_send/` timed out or answered without a usable body (also a body status of 500 or more); Apaczka may or may not have created the order | Never resend blindly. The owner checks the Apaczka panel, then `php artisan apaczka:resolve-send` with `--order-id` (adopt the Apaczka order found there) or `--not-sent` (none exists; accepted only 10 minutes after the send started, since Apaczka may still be creating the order). |
 | Status changes arrive late or never | Webhook URL changed (secret rotated), shop not reachable over HTTPS, or the schedule does not run | Webhook and Schedule. Polling still updates unfinished shipments every 2 hours. |
 | The webhook answers 404 | The token in the URL does not match the current secret | Expected after a secret rotation for older orders; see Webhook. |
 | Rolling back the install | | `php artisan apaczka:uninstall` clears the handler of the Apaczka rows and deletes their markup rows; tables, services, points and shipments stay. Then `composer remove core45/coreshop-apaczka` if the owner agrees. Never drop `apaczka_*`, `shipments` or `shipment_events` without a backup. Keep the structured address columns: they belong to the host. |
