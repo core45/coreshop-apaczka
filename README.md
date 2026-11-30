@@ -149,6 +149,10 @@ not in config.
 
 ## Not yet verified against a live account
 
+The Apaczka API facts the package was built from (endpoints, signing, field names, sources) are in
+`API-FACTS.md`.
+
+
 Every HTTP call in the tests is faked. Until these are checked with sandbox credentials, treat them
 as assumptions. Do this before the first real shipment:
 
