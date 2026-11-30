@@ -20,7 +20,7 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * The double-send safeguard of order_send/ (D6), which is not idempotent and has no lookup by
+ * The double-send safeguard of order_send/, which is not idempotent (an unknown outcome is never resent) and has no lookup by
  * reference. Before the call the row records the attempt in meta['apaczka']. A refusal removes
  * it; an answer replaces it with the Apaczka order id and waybill, which shipping-core drops in
  * the same write that stores the external id, so an id that never reached the row is taken over

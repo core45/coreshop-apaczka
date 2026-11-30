@@ -13,7 +13,7 @@ use Throwable;
  * order_send/ may have created an Apaczka order for this row: the call ended without a usable
  * answer, or an earlier call did. Deliberately not a ShipmentOperationFailed, which would mark
  * the row Failed and free its line for a second order: shipping-core keeps the row Created and
- * active instead (D6), stores this message as the row's error (ProvidesOperatorMessage), and
+ * active instead, stores this message as the row's error (ProvidesOperatorMessage), and
  * nothing resends until the owner resolves it (SendRecovery, apaczka:resolve-send).
  */
 final class ApaczkaSendOutcomeUnknown extends RuntimeException implements ProvidesOperatorMessage

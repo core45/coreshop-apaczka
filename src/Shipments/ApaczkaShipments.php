@@ -37,7 +37,7 @@ use Throwable;
  * ShipmentOperationFailed, so the row becomes Failed and its line is free again. An order_send/
  * that ends without a usable answer keeps its attempt in the row meta and rethrows a
  * non-ShipmentOperationFailed exception: shipping-core keeps the row Created and active, and
- * SendRecovery stops every further call for it (D6).
+ * SendRecovery stops every further call for it.
  */
 final readonly class ApaczkaShipments
 {

@@ -40,7 +40,7 @@ use Throwable;
 /**
  * The outbound Apaczka shipments of every order. Selected parcels get one handover protocol
  * (turn_in/), the document the courier signs when taking them over. A row whose order_send/
- * ended without an answer (D6) is resolved here: adopt the Apaczka order found in the Apaczka
+ * ended without an answer is resolved here: adopt the Apaczka order found in the Apaczka
  * panel, or confirm that none exists (SendRecovery, also apaczka:resolve-send).
  *
  * Visible to staff who may view shipments; each row action re-checks the update ability on the

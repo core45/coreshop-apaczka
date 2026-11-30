@@ -8,7 +8,7 @@ use Core45\Apaczka\Enums\PickupType;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 
 /**
- * The sending method keys of the Create shipment form (D5): 'self' (the sender drops the parcel
+ * The sending method keys of the Create shipment form: 'self' (the sender drops the parcel
  * off) or one courier pickup window, "courier:{date}:{from}-{to}" with the date as Y-m-d and the
  * hours as HH:MM.
  */

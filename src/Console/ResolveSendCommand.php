@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Resolves an Apaczka shipment whose order_send/ ended without an answer (D6), after the owner
+ * Resolves an Apaczka shipment whose order_send/ ended without an answer, after the owner
  * checked the Apaczka panel: --order-id adopts the Apaczka order found there, --not-sent frees
  * the line because none exists. A shipment that recorded the order of its own answered send
  * adopts that order with no option.
