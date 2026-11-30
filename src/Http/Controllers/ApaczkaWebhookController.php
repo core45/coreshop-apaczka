@@ -7,6 +7,7 @@ namespace Core45\Apaczka\Http\Controllers;
 use Core45\Apaczka\Api\ApaczkaSigner;
 use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
 use Core45\Apaczka\Support\RawJsonField;
+use Core45\Apaczka\Support\Scalar;
 use Core45\Apaczka\Support\WebhookSecret;
 use Core45\Apaczka\Tracking\ApaczkaStatusMap;
 use Core45\Apaczka\Tracking\WarsawTime;
@@ -125,7 +126,7 @@ final class ApaczkaWebhookController
     {
         $data = json_decode($response, true);
         $data = is_array($data) ? $data : [];
-        $orderNumber = self::scalar($data['orderNumber'] ?? null);
+        $orderNumber = Scalar::string($data['orderNumber'] ?? null);
         $shipment = $orderNumber === null ? null : Shipment::query()
             ->where('external_id', $orderNumber)
             ->where('is_return', false)
@@ -150,7 +151,7 @@ final class ApaczkaWebhookController
             }
         }
 
-        app(ShipmentService::class)->applyTracking($shipment, new TrackingResult($events, self::scalar($data['trackingNumber'] ?? null)), $orderNumber);
+        app(ShipmentService::class)->applyTracking($shipment, new TrackingResult($events, Scalar::string($data['trackingNumber'] ?? null)), $orderNumber);
     }
 
     /**
@@ -158,8 +159,8 @@ final class ApaczkaWebhookController
      */
     private static function event(array $entry): ?TrackingEvent
     {
-        $status = self::scalar($entry['status'] ?? null);
-        $time = self::scalar($entry['updatedAt'] ?? null);
+        $status = Scalar::string($entry['status'] ?? null);
+        $time = Scalar::string($entry['updatedAt'] ?? null);
 
         if ($status === null || $time === null) {
             Log::info('apaczka: push status without a status or time skipped');
@@ -176,10 +177,5 @@ final class ApaczkaWebhookController
         }
 
         return new TrackingEvent($status, $occurredAt, ApaczkaStatusMap::map($status), ['source' => 'push', ...$entry]);
-    }
-
-    private static function scalar(mixed $value): ?string
-    {
-        return is_scalar($value) && !is_bool($value) && trim((string) $value) !== '' ? trim((string) $value) : null;
     }
 }

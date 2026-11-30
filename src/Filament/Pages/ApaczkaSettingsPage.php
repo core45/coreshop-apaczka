@@ -9,6 +9,7 @@ use BackedEnum;
 use Closure;
 use Core45\Apaczka\Enums\LabelFormat;
 use Core45\Apaczka\Enums\PickupType;
+use Core45\Apaczka\Filament\Concerns\HasApaczkaNavigation;
 use Core45\Apaczka\Models\ApaczkaService;
 use Core45\Apaczka\Settings\ApaczkaSettings;
 use Core45\Apaczka\Support\BankAccount;
@@ -42,6 +43,7 @@ use Illuminate\Support\Facades\Gate;
  */
 final class ApaczkaSettingsPage extends Page implements HasForms
 {
+    use HasApaczkaNavigation;
     use InteractsWithForms;
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTruck;
@@ -56,13 +58,6 @@ final class ApaczkaSettingsPage extends Page implements HasForms
     public static function canAccess(): bool
     {
         return Gate::allows('update', new SystemSetting);
-    }
-
-    public static function getNavigationGroup(): ?string
-    {
-        $group = config('apaczka.filament.navigation_group');
-
-        return is_string($group) && $group !== '' ? $group : null;
     }
 
     public static function getNavigationLabel(): string

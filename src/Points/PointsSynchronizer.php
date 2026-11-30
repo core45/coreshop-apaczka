@@ -8,7 +8,8 @@ use App\Models\SystemSetting;
 use Core45\Apaczka\Api\ApaczkaClient;
 use Core45\Apaczka\Api\ApaczkaException;
 use Core45\Apaczka\Models\ApaczkaPoint;
-use Illuminate\Support\Facades\Cache;
+use Core45\Apaczka\Settings\ApaczkaSettings;
+use Core45\Apaczka\Support\Scalar;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -23,6 +24,9 @@ final readonly class PointsSynchronizer
     public const string SETTING_KEY = 'apaczka.points_sync';
 
     private const int CHUNK_SIZE = 500;
+
+    /** The length of apaczka_points.code. */
+    private const int CODE_LENGTH = 64;
 
     private const float SHRINK_RATIO = 0.5;
 
@@ -88,29 +92,26 @@ final readonly class PointsSynchronizer
             }
 
             $address = is_array($point['address'] ?? null) ? $point['address'] : [];
-            $street = $this->text($address['line1'] ?? null, 255) ?: trim($this->text($address['street'] ?? null, 200).' '.$this->text($address['house_number'] ?? null, 20));
-            $country = strtoupper($this->text($address['country_code'] ?? null, 2));
+            $street = Scalar::text($address['line1'] ?? null, 255) ?: trim(Scalar::text($address['street'] ?? null, 200).' '.Scalar::text($address['house_number'] ?? null, 20));
+            $country = strtoupper(Scalar::text($address['country_code'] ?? null, 2));
+
+            $key = Scalar::text($code, self::CODE_LENGTH);
 
             // Keyed by code: a repeated code in one list would break the upsert.
-            $rows[mb_substr(trim((string) $code), 0, 64)] = [
+            $rows[$key] = [
                 'points_type' => $pointsType,
-                'code' => mb_substr(trim((string) $code), 0, 64),
-                'supplier' => $this->text($point['type'] ?? null, 50) ?: $pointsType,
-                'name' => $this->text($point['name'] ?? null, 255),
+                'code' => $key,
+                'supplier' => Scalar::text($point['type'] ?? null, 50) ?: $pointsType,
+                'name' => Scalar::text($point['name'] ?? null, 255),
                 'street' => $street,
-                'postcode' => $this->text($address['postal_code'] ?? null, 20),
-                'city' => $this->text($address['city'] ?? null, 255),
+                'postcode' => Scalar::text($address['postal_code'] ?? null, 20),
+                'city' => Scalar::text($address['city'] ?? null, 255),
                 'country_code' => preg_match('/^[A-Z]{2}\z/', $country) === 1 ? $country : 'PL',
                 'cod' => filter_var($point['option_cod'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ];
         }
 
         return array_values($rows);
-    }
-
-    private function text(mixed $value, int $limit): string
-    {
-        return is_scalar($value) ? mb_substr(trim((string) $value), 0, $limit) : '';
     }
 
     private function record(string $pointsType, int $count, int $previousCount, bool $shrunk): void
@@ -131,7 +132,6 @@ final readonly class PointsSynchronizer
             ],
         );
 
-        // SystemSettingsDBServiceProvider caches every row under this key.
-        Cache::forget('system-settings');
+        ApaczkaSettings::flushCache();
     }
 }

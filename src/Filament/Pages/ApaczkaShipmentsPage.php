@@ -8,8 +8,10 @@ use BackedEnum;
 use Carbon\CarbonImmutable;
 use Core45\Apaczka\Api\ApaczkaClient;
 use Core45\Apaczka\Api\ApaczkaException;
+use Core45\Apaczka\Filament\Concerns\HasApaczkaNavigation;
 use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
 use Core45\Apaczka\Shipments\SendRecovery;
+use Core45\Apaczka\Tracking\WarsawTime;
 use Core45\Shipping\Contracts\ProvidesOperatorMessage;
 use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
@@ -46,13 +48,11 @@ use Throwable;
  */
 final class ApaczkaShipmentsPage extends Page implements HasTable
 {
+    use HasApaczkaNavigation;
     use InteractsWithTable;
 
     /** The most parcels one handover protocol covers. */
     public const int MAX_HANDOVER_SHIPMENTS = 100;
-
-    /** The protocol file is named after the day the courier takes the parcels, in Poland. */
-    private const string PROTOCOL_TIMEZONE = 'Europe/Warsaw';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedTruck;
 
@@ -63,13 +63,6 @@ final class ApaczkaShipmentsPage extends Page implements HasTable
     public static function canAccess(): bool
     {
         return Gate::allows('viewAny', Shipment::class);
-    }
-
-    public static function getNavigationGroup(): ?string
-    {
-        $group = config('apaczka.filament.navigation_group');
-
-        return is_string($group) && $group !== '' ? $group : null;
     }
 
     public static function getNavigationLabel(): string
@@ -268,7 +261,8 @@ final class ApaczkaShipmentsPage extends Page implements HasTable
             static function () use ($pdf): void {
                 echo $pdf;
             },
-            'apaczka-turn-in-'.now(self::PROTOCOL_TIMEZONE)->format('Y-m-d').'.pdf',
+            // Named after the day the courier takes the parcels, in Poland.
+            'apaczka-turn-in-'.now(WarsawTime::ZONE)->format('Y-m-d').'.pdf',
             ['Content-Type' => 'application/pdf', 'Cache-Control' => 'no-store'],
         );
     }

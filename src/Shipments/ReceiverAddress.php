@@ -6,6 +6,7 @@ namespace Core45\Apaczka\Shipments;
 
 use App\Models\Country;
 use App\Models\Order;
+use Core45\Apaczka\Support\Scalar;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 
 /**
@@ -43,18 +44,18 @@ final class ReceiverAddress
         $address = [];
 
         foreach ($columns as $index => $column) {
-            $address[self::ADDRESS_KEYS[$index]] = self::text($order->getAttribute($column));
+            $address[self::ADDRESS_KEYS[$index]] = Scalar::text($order->getAttribute($column));
         }
 
-        $person = trim(self::text($order->getAttribute('first_name')).' '.self::text($order->getAttribute('family_name')));
-        $company = (bool) $order->getAttribute('is_company') ? self::text($order->getAttribute('company_name')) : '';
+        $person = trim(Scalar::text($order->getAttribute('first_name')).' '.Scalar::text($order->getAttribute('family_name')));
+        $company = (bool) $order->getAttribute('is_company') ? Scalar::text($order->getAttribute('company_name')) : '';
 
         $receiver = [
             'name' => $company !== '' ? $company : $person,
             'contact_person' => $person,
             ...$address,
             'country_code' => self::countryCode($order),
-            'phone' => self::text($order->getAttribute('phone')),
+            'phone' => Scalar::text($order->getAttribute('phone')),
             'email' => self::email($order),
         ];
 
@@ -68,7 +69,7 @@ final class ReceiverAddress
     private static function usesAlternativeAddress(Order $order): bool
     {
         foreach (self::STRUCTURED_COLUMNS as $column) {
-            if (self::text($order->getAttribute($column)) !== '') {
+            if (Scalar::text($order->getAttribute($column)) !== '') {
                 return true;
             }
         }
@@ -86,18 +87,13 @@ final class ReceiverAddress
         $id = $order->getAttribute('shipping_country_id') ?? $order->getAttribute('country_id');
         $country = is_numeric($id) ? Country::query()->find((int) $id) : null;
 
-        return $country instanceof Country ? strtoupper(self::text($country->getAttribute('short_code'))) : '';
+        return $country instanceof Country ? strtoupper(Scalar::text($country->getAttribute('short_code'))) : '';
     }
 
     private static function email(Order $order): string
     {
-        $email = self::text($order->getAttribute('contact_email'));
+        $email = Scalar::text($order->getAttribute('contact_email'));
 
-        return $email !== '' ? $email : self::text($order->user?->getAttribute('email'));
-    }
-
-    private static function text(mixed $value): string
-    {
-        return is_scalar($value) ? trim((string) $value) : '';
+        return $email !== '' ? $email : Scalar::text($order->user?->getAttribute('email'));
     }
 }

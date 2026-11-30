@@ -4,12 +4,13 @@ declare(strict_types=1);
 
 namespace Core45\Apaczka\Filament\Pages;
 
-use App\Models\Currency;
 use App\Models\Shipping;
 use App\Models\SystemSetting;
 use BackedEnum;
 use Closure;
+use Core45\Apaczka\Filament\Concerns\HasApaczkaNavigation;
 use Core45\Apaczka\Models\ApaczkaShippingRow;
+use Core45\Apaczka\Pricing\PlnToMainCurrency;
 use Filament\Actions\Action;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
@@ -31,6 +32,7 @@ use Illuminate\Support\Facades\Gate;
  */
 final class ApaczkaShippingRowsPage extends Page implements HasTable
 {
+    use HasApaczkaNavigation;
     use InteractsWithTable;
 
     public const float MAX_PERCENT = 999.99;
@@ -47,13 +49,6 @@ final class ApaczkaShippingRowsPage extends Page implements HasTable
     public static function canAccess(): bool
     {
         return Gate::allows('update', new SystemSetting);
-    }
-
-    public static function getNavigationGroup(): ?string
-    {
-        $group = config('apaczka.filament.navigation_group');
-
-        return is_string($group) && $group !== '' ? $group : null;
     }
 
     public static function getNavigationLabel(): string
@@ -171,13 +166,11 @@ final class ApaczkaShippingRowsPage extends Page implements HasTable
     }
 
     /**
-     * The code of the shop's main currency (the currencies table), the unit markup_fixed is
-     * stored in; money.defaultCurrency only when no main currency row exists.
+     * The code of the shop's main currency, the unit markup_fixed is stored in: the one the live
+     * prices are converted to (PlnToMainCurrency, read once per request).
      */
     private static function mainCurrencyCode(): string
     {
-        $code = Currency::query()->where('main_currency', true)->value('code');
-
-        return is_string($code) && $code !== '' ? $code : (string) config('money.defaultCurrency', 'EUR');
+        return app(PlnToMainCurrency::class)->mainCurrencyCode();
     }
 }

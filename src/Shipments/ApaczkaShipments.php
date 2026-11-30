@@ -14,6 +14,8 @@ use Core45\Apaczka\Api\ApaczkaException;
 use Core45\Apaczka\Enums\PickupType;
 use Core45\Apaczka\Services\ApaczkaServiceData;
 use Core45\Apaczka\Settings\ApaczkaSettings;
+use Core45\Apaczka\Support\Scalar;
+use Core45\Apaczka\Tracking\WarsawTime;
 use Core45\Shipping\Enums\ShipmentStatus;
 use Core45\Shipping\Exceptions\ShipmentOperationFailed;
 use Core45\Shipping\Models\Shipment;
@@ -59,8 +61,6 @@ final readonly class ApaczkaShipments
     private const string PICKUP_HOURS_CACHE_PREFIX = 'apaczka.pickup_hours.';
 
     private const int PICKUP_HOURS_CACHE_SECONDS = 60;
-
-    private const string PICKUP_TIMEZONE = 'Europe/Warsaw';
 
     private const string TIME_PATTERN = '/^(?:[01]\d|2[0-3]):[0-5]\d/';
 
@@ -136,13 +136,13 @@ final readonly class ApaczkaShipments
         }
 
         $created = is_array($response['order'] ?? null) ? $response['order'] : [];
-        $orderId = self::scalar($created['id'] ?? null);
+        $orderId = Scalar::string($created['id'] ?? null);
 
         if ($orderId === null) {
             throw $this->outcomeUnknown($shipment, $attempt);
         }
 
-        $waybill = self::scalar($created['waybill_number'] ?? null);
+        $waybill = Scalar::string($created['waybill_number'] ?? null);
 
         try {
             SendRecovery::recordSent($shipment, $attempt, $orderId, $waybill);
@@ -185,7 +185,7 @@ final readonly class ApaczkaShipments
             $response = $this->client->order($orderId);
             $order = is_array($response['order'] ?? null) ? $response['order'] : $response;
 
-            if (self::scalar($order['id'] ?? null) === $orderId) {
+            if (Scalar::string($order['id'] ?? null) === $orderId) {
                 return self::result($order, [SendRecovery::META]);
             }
         } catch (ApaczkaException $exception) {
@@ -259,20 +259,20 @@ final readonly class ApaczkaShipments
      */
     public static function result(array $order, array $forgetMetaKeys = []): ShipmentResult
     {
-        $status = self::scalar($order['status'] ?? null);
-        $waybill = self::scalar($order['waybill_number'] ?? null);
+        $status = Scalar::string($order['status'] ?? null);
+        $waybill = Scalar::string($order['waybill_number'] ?? null);
 
         return new ShipmentResult(
-            externalId: (string) self::scalar($order['id'] ?? null),
+            externalId: (string) Scalar::string($order['id'] ?? null),
             status: ShipmentStatus::Created,
             carrierStatus: $status,
             trackingNumber: $waybill,
             raw: array_filter([
-                'id' => self::scalar($order['id'] ?? null),
+                'id' => Scalar::string($order['id'] ?? null),
                 'status' => $status,
-                'service_id' => self::scalar($order['service_id'] ?? null),
+                'service_id' => Scalar::string($order['service_id'] ?? null),
                 'waybill_number' => $waybill,
-                'pickup_number' => self::scalar($order['pickup_number'] ?? null),
+                'pickup_number' => Scalar::string($order['pickup_number'] ?? null),
             ], static fn (?string $value): bool => $value !== null),
             forgetMetaKeys: $forgetMetaKeys,
         );
@@ -606,7 +606,7 @@ final readonly class ApaczkaShipments
         }
 
         // Apaczka's pickup hours are Polish local time; a window of today that has ended is dropped.
-        $now = CarbonImmutable::now(self::PICKUP_TIMEZONE);
+        $now = CarbonImmutable::now(WarsawTime::ZONE);
         $today = $now->toDateString();
         $days = [];
 
@@ -656,7 +656,7 @@ final readonly class ApaczkaShipments
             $node = $node[$serviceId];
         }
 
-        if (isset($node['service_id']) && self::scalar($node['service_id']) !== $serviceId) {
+        if (isset($node['service_id']) && Scalar::string($node['service_id']) !== $serviceId) {
             return [];
         }
 
@@ -693,10 +693,5 @@ final readonly class ApaczkaShipments
         }
 
         return null;
-    }
-
-    private static function scalar(mixed $value): ?string
-    {
-        return is_scalar($value) && !is_bool($value) && trim((string) $value) !== '' ? trim((string) $value) : null;
     }
 }

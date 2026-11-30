@@ -15,6 +15,7 @@ use Core45\Apaczka\Pricing\ApaczkaPriceQuoter;
 use Core45\Apaczka\Services\ApaczkaServiceData;
 use Core45\Apaczka\Settings\ApaczkaSettings;
 use Core45\Apaczka\Shipments\ApaczkaShipments;
+use Core45\Apaczka\Support\Scalar;
 use Core45\Apaczka\Tracking\ApaczkaStatusMap;
 use Core45\Shipping\Contracts\Capabilities\CancelsShipments;
 use Core45\Shipping\Contracts\Capabilities\CreatesShipments;
@@ -214,13 +215,13 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
         }
 
         $order = is_array($response['order'] ?? null) ? $response['order'] : $response;
-        $status = self::scalar($order['status'] ?? null);
+        $status = Scalar::string($order['status'] ?? null);
         $mapped = $status === null ? null : ApaczkaStatusMap::map($status);
         $events = $status !== null && $mapped instanceof ShipmentStatus && self::stage($mapped) > self::stage($shipment->status)
             ? [new TrackingEvent($status, CarbonImmutable::now(), $mapped, ['source' => 'order', 'status' => $status], local: true)]
             : [];
 
-        return new TrackingResult($events, self::scalar($order['waybill_number'] ?? null));
+        return new TrackingResult($events, Scalar::string($order['waybill_number'] ?? null));
     }
 
     /**
@@ -291,8 +292,8 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
         $events = [];
 
         foreach (is_array($response['data'] ?? null) ? $response['data'] : [] as $entry) {
-            $status = is_array($entry) ? self::scalar($entry['status'] ?? null) : null;
-            $time = is_array($entry) ? self::scalar($entry['updated_at'] ?? null) : null;
+            $status = is_array($entry) ? Scalar::string($entry['status'] ?? null) : null;
+            $time = is_array($entry) ? Scalar::string($entry['updated_at'] ?? null) : null;
 
             if ($status === null || $time === null) {
                 continue;
@@ -307,9 +308,9 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
             $events[] = new TrackingEvent($status, $occurredAt, ApaczkaStatusMap::map($status), array_filter([
                 'source' => 'tracking',
                 'status' => $status,
-                'status_original' => self::scalar($entry['status_original'] ?? null),
-                'description' => self::scalar($entry['description'] ?? null),
-                'place' => self::scalar($entry['place'] ?? null),
+                'status_original' => Scalar::string($entry['status_original'] ?? null),
+                'description' => Scalar::string($entry['description'] ?? null),
+                'place' => Scalar::string($entry['place'] ?? null),
                 'updated_at' => $time,
             ], static fn (?string $value): bool => $value !== null));
         }
@@ -329,11 +330,6 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
             ShipmentStatus::ReadyForPickup => 3,
             ShipmentStatus::Delivered, ShipmentStatus::Returned, ShipmentStatus::Cancelled, ShipmentStatus::Failed => 4,
         };
-    }
-
-    private static function scalar(mixed $value): ?string
-    {
-        return is_scalar($value) && !is_bool($value) && trim((string) $value) !== '' ? trim((string) $value) : null;
     }
 
     private function selfTestRequest(Shipping $row, string $postcode, string $city, ?string $pointCode): ShippingPriceRequest

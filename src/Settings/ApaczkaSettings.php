@@ -54,6 +54,8 @@ final class ApaczkaSettings
     /** The contact person may be left empty: the sender name stands in for it. */
     private const array OPTIONAL_SENDER_FIELDS = ['contact_person'];
 
+    private const string SYSTEM_SETTINGS_CACHE_KEY = 'system-settings';
+
     private const string DEFAULT_COUNTRY = 'PL';
 
     private const string DEFAULT_PICKUP_TYPE = 'SELF';
@@ -216,11 +218,20 @@ final class ApaczkaSettings
             }
         });
 
-        Cache::forget('system-settings');
+        self::flushCache();
 
         $current = config('system-settings');
         $current = array_diff_key(is_array($current) ? $current : [], array_flip($removed));
         config(['system-settings' => [...$current, ...$stored]]);
+    }
+
+    /**
+     * Drops the cached system_settings rows after a write: SystemSettingsDBServiceProvider caches
+     * every row under this key, and the next request loads them again.
+     */
+    public static function flushCache(): void
+    {
+        Cache::forget(self::SYSTEM_SETTINGS_CACHE_KEY);
     }
 
     private function senderDefault(string $field): string

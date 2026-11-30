@@ -12,8 +12,8 @@ use Core45\Apaczka\Api\ApaczkaClient;
 use Core45\Apaczka\Handlers\ApaczkaServiceHandler;
 use Core45\Apaczka\Models\ApaczkaService;
 use Core45\Apaczka\Models\ApaczkaShippingRow;
+use Core45\Apaczka\Settings\ApaczkaSettings;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -229,7 +229,7 @@ final class InstallCommand extends Command
             'value' => now()->toIso8601String(),
             'description' => 'Written by apaczka:install (core45/coreshop-apaczka).',
         ]);
-        Cache::forget('system-settings');
+        ApaczkaSettings::flushCache();
     }
 
     /**

@@ -16,6 +16,7 @@ use Core45\Apaczka\Filament\ApaczkaPlugin;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
 use Core45\Apaczka\Livewire\ApaczkaPointPicker;
 use Core45\Apaczka\Pricing\ApaczkaPriceQuoter;
+use Core45\Apaczka\Pricing\PlnToMainCurrency;
 use Core45\Shipping\Doctor\DoctorCheckProviders;
 use Core45\Shipping\ShippingHandlerRegistry;
 use Cron\CronExpression;
@@ -35,6 +36,8 @@ final class ApaczkaServiceProvider extends ServiceProvider
 
         // Scoped: the quote time budget belongs to one request or job (reset under Octane and queues).
         $this->app->scoped(ApaczkaPriceQuoter::class);
+        // Scoped: the main currency is read once per request (quotes, the shipping rows page).
+        $this->app->scoped(PlnToMainCurrency::class);
 
         // register(), not boot(): Filament builds its panels during FilamentServiceProvider::boot(),
         // so the callback must exist before any provider boots (same as coreshop-inpost).

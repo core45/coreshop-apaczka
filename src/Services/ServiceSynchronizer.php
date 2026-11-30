@@ -8,6 +8,7 @@ use Core45\Apaczka\Api\ApaczkaClient;
 use Core45\Apaczka\Api\ApaczkaException;
 use Core45\Apaczka\Handlers\HandlerRegistrar;
 use Core45\Apaczka\Models\ApaczkaService;
+use Core45\Apaczka\Support\Scalar;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -74,7 +75,7 @@ final readonly class ServiceSynchronizer
                     'door_to_point' => (bool) ($entry['door_to_point'] ?? false),
                     'point_to_point' => (bool) ($entry['point_to_point'] ?? false),
                     'point_to_door' => (bool) ($entry['point_to_door'] ?? false),
-                    'cod_capable' => $this->supportsCashOnDelivery($entry['options'] ?? null),
+                    'cod_capable' => self::detectsCashOnDelivery($entry['options'] ?? null),
                     'active' => true,
                     'points_type' => $this->pointsType($entry['points_type'] ?? null),
                     'flags' => array_diff_key($entry, array_flip(['service_id', 'id', 'name', 'supplier'])),
@@ -93,14 +94,18 @@ final readonly class ServiceSynchronizer
         return $result;
     }
 
-    private function supportsCashOnDelivery(mixed $options): bool
+    /**
+     * Whether a service_structure/ options entry (a list of option names, or a map keyed by
+     * them) names a cash on delivery option.
+     */
+    private static function detectsCashOnDelivery(mixed $options): bool
     {
         if (!is_array($options)) {
             return false;
         }
 
         $names = array_map(
-            static fn (mixed $name): string => strtolower((string) (is_scalar($name) ? $name : '')),
+            static fn (mixed $name): string => strtolower(Scalar::text($name)),
             array_is_list($options) ? $options : array_keys($options),
         );
 
