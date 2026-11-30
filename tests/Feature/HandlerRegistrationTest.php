@@ -32,8 +32,6 @@ it('registers one handler per active service as apaczka_{service_id}', function 
     makeApaczkaServiceRow('21', 'DHL Krajowy');
     makeApaczkaServiceRow('30', 'InPost Paczkomat', ['door_to_point' => true, 'cod_capable' => true]);
     makeApaczkaServiceRow('40', 'Retired', ['active' => false]);
-    // Cash on delivery also needs the payout bank account.
-    config(['system-settings' => [...(array) config('system-settings'), ApaczkaSettings::COD_BANKACCOUNT_ID => '77']]);
     $registry = new ShippingHandlerRegistry;
 
     $count = (new HandlerRegistrar)->register($registry);
@@ -59,6 +57,8 @@ it('labels a handler with the Apaczka service name', function (): void {
 
 it('allows cash on delivery in PLN only', function (): void {
     config(['apaczka.cod.max_amount' => 400000]);
+    // Cash on delivery also needs the payout bank account (SettingsPageTest).
+    config(['system-settings' => [...(array) config('system-settings'), ApaczkaSettings::COD_BANKACCOUNT_ID => '77']]);
     makeApaczkaServiceRow('30', 'InPost Paczkomat', ['cod_capable' => true]);
     $registry = new ShippingHandlerRegistry;
     (new HandlerRegistrar)->register($registry);

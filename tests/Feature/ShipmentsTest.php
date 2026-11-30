@@ -858,3 +858,18 @@ it('shows Apaczka\'s own reason when it refuses to cancel an order not handed ov
         ->toThrow(ShipmentOperationFailed::class, 'Order 9001 is locked by a pending pickup request');
     expect($created->fresh()->status)->toBe(ShipmentStatus::Created);
 });
+
+it('keeps an unpaid on-delivery order collecting and refuses its shipment while no bank account is set', function (): void {
+    shipmentsTestFake();
+    config(['coreshop-shipping.payment_rules.on_delivery_by_handler' => ['apaczka_21' => 5]]);
+    $order = shipmentsTestOrder(attributes: ['paid' => false, 'payment_method_id' => 5]);
+    $service = app(ShipmentService::class);
+    $line = $service->line($order, OrderShipmentLine::BULK);
+
+    expect($service->collectsOnDelivery($order, $line))->toBeTrue()
+        ->and($service->suggestedCashOnDelivery($order, $line))->toBe(50000)
+        ->and(fn () => $service->create($order, OrderShipmentLine::BULK, new ShipmentOptions(codAmount: 50000)))->toThrow(ShipmentOperationFailed::class);
+
+    expect(shipmentsTestSentOrders())->toBe([])
+        ->and(Shipment::query()->where('order_id', $order->id)->exists())->toBeFalse();
+});

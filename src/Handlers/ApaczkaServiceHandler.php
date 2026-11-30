@@ -115,24 +115,31 @@ final readonly class ApaczkaServiceHandler implements CancelsShipments, CreatesS
     }
 
     /**
-     * A COD-capable service, while a payout bank account is set: without one no shipment with cash
-     * on delivery can be created. Read per call, since handlers live in a boot-time registry.
+     * Whether the service can collect cash on delivery at all. Deliberately not tied to the bank
+     * account: shipping-core reads it to decide that an unpaid on-delivery order still has to
+     * collect, so a missing account must refuse the shipment loudly, never let the parcel go
+     * without its cash. Checkout stops offering it through maxCashOnDeliveryAmount() instead.
      */
     public function supportsCashOnDelivery(): bool
     {
-        return $this->service->codCapable && app(ApaczkaSettings::class)->codBankAccount() !== null;
+        return $this->service->codCapable;
     }
 
     /**
-     * PLN only; the ceiling is the settings page value for this service, else the config default.
+     * PLN only, and only while a valid payout bank account is set (null otherwise, so checkout
+     * does not offer cash on delivery and a shipment with it is refused); the ceiling is the
+     * settings page value for this service, else the config default. Read per call, since
+     * handlers live in a boot-time registry.
      */
     public function maxCashOnDeliveryAmount(Currency $currency): ?int
     {
-        if (strtoupper($currency->code) !== self::COD_CURRENCY) {
+        $settings = app(ApaczkaSettings::class);
+
+        if (strtoupper($currency->code) !== self::COD_CURRENCY || $settings->codBankAccount() === null) {
             return null;
         }
 
-        return app(ApaczkaSettings::class)->codMaxAmount($this->service->serviceId);
+        return $settings->codMaxAmount($this->service->serviceId);
     }
 
     public function diagnose(): array

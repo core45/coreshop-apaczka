@@ -232,3 +232,23 @@ it('shows the operator message when the recorded order cannot be adopted now', f
     expect($shipment->fresh()->external_id)->toBeNull()
         ->and(SendRecovery::knownOrderId($shipment->fresh()))->toBe('9010');
 });
+
+it('explains and refuses "confirmed not sent" in the panel until the send attempt is old enough', function (): void {
+    $shipment = handoverTestUnknownOutcome();
+    $this->actingAs(ShipmentTesting::staff());
+
+    Livewire::test(ApaczkaShipmentsPage::class)
+        ->mountAction(TestAction::make('confirmNotSent')->table($shipment))
+        ->assertMountedActionModalSee(__('apaczka::shipments.recovery.confirm_too_early', [
+            'reference' => $shipment->reference,
+            'time' => '01.12.2026 10:00',
+            'available' => '01.12.2026 10:10',
+        ]));
+
+    Livewire::test(ApaczkaShipmentsPage::class)
+        ->callAction(TestAction::make('confirmNotSent')->table($shipment))
+        ->assertNotified(__('apaczka::shipments.recovery.failed'));
+
+    expect($shipment->fresh()->status)->toBe(ShipmentStatus::Created)
+        ->and(SendRecovery::hasUnknownOutcome($shipment->fresh()))->toBeTrue();
+});

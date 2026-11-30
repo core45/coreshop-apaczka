@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Models\Currency;
 use App\Models\SystemSetting;
 use Core45\Apaczka\Enums\PickupType;
 use Core45\Apaczka\Filament\ApaczkaPlugin;
@@ -178,7 +179,7 @@ it('counts a stored account number with a wrong checksum as no account', functio
     expect($settings->codBankAccount())->toBe(['bankaccount' => '61109010140000071219812874']);
 });
 
-it('offers cash on delivery only while a bank account is set', function (): void {
+it('offers cash on delivery at checkout only while a bank account is set', function (): void {
     $handler = new ApaczkaServiceHandler(new ApaczkaServiceData(
         serviceId: '21',
         name: 'Service 21',
@@ -193,9 +194,14 @@ it('offers cash on delivery only while a bank account is set', function (): void
         pointsType: null,
     ));
 
-    expect($handler->supportsCashOnDelivery())->toBeFalse();
+    $pln = Currency::query()->updateOrCreate(['code' => 'PLN'], ['symbol' => 'zł', 'main_currency' => true, 'active' => true, 'exchange_rate' => 1.0, 'iso4217_code' => 985]);
+    config(['apaczka.cod.max_amount' => 500000]);
+
+    // The service still collects: shipping-core must refuse a shipment, not drop its cash.
+    expect($handler->supportsCashOnDelivery())->toBeTrue()
+        ->and($handler->maxCashOnDeliveryAmount($pln))->toBeNull();
 
     app(ApaczkaSettings::class)->save([ApaczkaSettings::COD_BANKACCOUNT_ID => '4455']);
 
-    expect($handler->supportsCashOnDelivery())->toBeTrue();
+    expect($handler->maxCashOnDeliveryAmount($pln))->toBe(500000);
 });
