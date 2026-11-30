@@ -382,7 +382,7 @@ it('returns null when Apaczka refuses the valuation', function (): void {
 
 it('sends the point as foreign_address_id for a point service', function (): void {
     quoteTestSettings([
-        'apaczka.sender_name' => 'Stoplast Sp. z o.o.',
+        'apaczka.sender_name' => 'Example Shop Sp. z o.o.',
         'apaczka.sender_street' => 'Fabryczna 1',
         'apaczka.sender_postal_code' => '00-001',
         'apaczka.sender_city' => 'Warszawa',
@@ -401,8 +401,8 @@ it('sends the point as foreign_address_id for a point service', function (): voi
         return $order['service_id'] === 30
             && $order['address']['receiver']['foreign_address_id'] === 'KRA01'
             && $order['address']['sender'] === [
-                'name' => 'Stoplast Sp. z o.o.',
-                'contact_person' => 'Stoplast Sp. z o.o.',
+                'name' => 'Example Shop Sp. z o.o.',
+                'contact_person' => 'Example Shop Sp. z o.o.',
                 'line1' => 'Fabryczna 1',
                 'postal_code' => '00-001',
                 'city' => 'Warszawa',

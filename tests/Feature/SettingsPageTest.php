@@ -27,7 +27,7 @@ beforeEach(function (): void {
 function completeApaczkaForm(array $overrides = []): array
 {
     return [
-        'sender_name' => 'Stoplast',
+        'sender_name' => 'Example Shop',
         'sender_contact_person' => 'Jan Kowalski',
         'sender_street' => 'Przemyslowa 12',
         'sender_postal_code' => '30-701',
@@ -77,7 +77,7 @@ it('stores only values that differ from the defaults', function (): void {
 
     $stored = SystemSetting::query()->where('key', 'like', 'apaczka.%')->pluck('value', 'key')->all();
 
-    expect($stored)->toHaveKey(ApaczkaSettings::SENDER_PREFIX.'name', 'Stoplast')
+    expect($stored)->toHaveKey(ApaczkaSettings::SENDER_PREFIX.'name', 'Example Shop')
         ->and($stored)->toHaveKey(ApaczkaSettings::PARCEL_LENGTH_MM, '400')
         ->and($stored)->not->toHaveKey(ApaczkaSettings::PARCEL_WIDTH_MM)
         ->and($stored)->not->toHaveKey(ApaczkaSettings::PICKUP_TYPE)
